@@ -3,8 +3,6 @@ import typer
 from lomnilearned.train import run as run_training
 from lomnilearned.evaluate import run as run_evaluation
 from lomnilearned.dataloader import load_data
-from lomnilearned.train_hl import run as run_training_hl
-from lomnilearned.evaluate_hl import run as run_evaluation_hl
 
 app = typer.Typer(
     help="OmniLearned: A unified deep learning approach for particle physics",
@@ -140,62 +138,6 @@ def train(
 
 
 @app.command()
-def train_hl(
-    # General Options
-    outdir: str = typer.Option(
-        "", "--output_dir", "-o", help="Directory to output best model"
-    ),
-    save_tag: str = typer.Option("", help="Extra tag for checkpoint model"),
-    dataset: str = typer.Option("top", help="Dataset to load"),
-    path: str = typer.Option("/pscratch/sd/v/vmikuni/datasets", help="Dataset path"),
-    wandb: bool = typer.Option(False, help="use wandb logging"),
-    resuming: bool = typer.Option(False, help="Resume training"),
-    # Model Options
-    num_feat: int = typer.Option(
-        3,
-        help="Number of input kinematic features (not considering PID or additional features)",
-    ),
-    conditional: bool = typer.Option(False, help="Use global conditional features"),
-    num_cond: int = typer.Option(1, help="Number of global conditioning features"),
-    # Training options
-    batch: int = typer.Option(64, help="Batch size"),
-    iterations: int = typer.Option(-1, help="Number of iterations per pass"),
-    epoch: int = typer.Option(10, help="Number of epochs"),
-    warmup_epoch: int = typer.Option(0, help="Number of learning rate warmup epochs"),
-    # Optimizer
-    optim: str = typer.Option("lion", help="optimizer to use"),
-    b1: float = typer.Option(0.95, help="Lion b1"),
-    b2: float = typer.Option(0.98, help="Lion b2"),
-    lr: float = typer.Option(5e-5, help="Learning rate"),
-    wd: float = typer.Option(0.0, help="Weight decay"),
-    # Model
-    mlp_drop: float = typer.Option(0.0, help="Dropout for mlp layers"),
-    num_workers: int = typer.Option(16, help="Number of workers for data loading"),
-):
-    run_training_hl(
-        outdir,
-        save_tag,
-        dataset,
-        path,
-        wandb,
-        resuming,
-        num_feat,
-        conditional,
-        num_cond,
-        batch,
-        iterations,
-        epoch,
-        warmup_epoch,
-        optim,
-        b1,
-        b2,
-        lr,
-        wd,
-        mlp_drop,
-    )
-
-
-@app.command()
 def evaluate(
     # General Options
     indir: str = typer.Option(
@@ -269,41 +211,6 @@ def evaluate(
         batch,
         num_workers,
         clip_inputs=clip_inputs,
-    )
-
-
-@app.command()
-def evaluate_hl(
-    # General Options
-    indir: str = typer.Option(
-        "", "--input_dir", "-i", help="Directory to input best model"
-    ),
-    outdir: str = typer.Option("", "--output_dir", "-o", help="Output saved files"),
-    save_tag: str = typer.Option("", help="Extra tag for checkpoint model"),
-    dataset: str = typer.Option("top", help="Dataset to load"),
-    path: str = typer.Option("/pscratch/sd/v/vmikuni/datasets", help="Dataset path"),
-    # Model Options
-    num_feat: int = typer.Option(
-        3,
-        help="Number of input kinematic features (not considering PID or additional features)",
-    ),
-    conditional: bool = typer.Option(False, help="Use global conditional features"),
-    num_cond: int = typer.Option(3, help="Number of global conditioning features"),
-    # Training options
-    batch: int = typer.Option(128, help="Batch size"),
-    num_workers: int = typer.Option(16, help="Number of workers for data loading"),
-):
-    run_evaluation_hl(
-        indir,
-        outdir,
-        save_tag,
-        dataset,
-        path,
-        num_feat,
-        conditional,
-        num_cond,
-        batch,
-        num_workers,
     )
 
 

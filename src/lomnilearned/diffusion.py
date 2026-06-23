@@ -42,34 +42,11 @@ def get_ad_eps(x, mask):
     return eps * mask
 
 
-def get_ad_eps_hl(x):
-    means = torch.tensor([6.40028, 5.0057, 0.4544, 0.6861], device=x.device)
-    stds = torch.tensor(
-        [0.16999, 0.318289, 0.139043, 0.193016],
-        device=x.device,
-    )
-
-    means = means.view(1, -1)
-    stds = stds.view(1, -1)
-    eps = torch.randn_like(x) * stds + means
-
-    return eps
-
-
 def perturb(x, time):
     mask = x[:, :, 2:3] != 0
     eps = get_ad_eps(x, mask)
     logsnr, alpha, sigma = get_logsnr_alpha_sigma(time)
     z = alpha * x + sigma * eps
-    return z, eps - x, torch.ones_like(x)
-
-
-def perturb_hl(x, time):
-    eps = get_ad_eps_hl(x)
-    alpha = 1.0 - time[:, None]
-    sigma = time[:, None]
-    z = alpha * x + sigma * eps
-
     return z, eps - x, torch.ones_like(x)
 
 
@@ -106,26 +83,6 @@ def generate(
         time = t * torch.ones((nsample,)).to(device)
         x_t = x_t * mask.float().unsqueeze(-1)
         v = network_wrapper(model, x_t, cond, pid, add_info, y, time)
-        return v
-
-    x_t = odeint(
-        func=ode_wrapper,
-        y0=x_0,
-        t=torch.tensor(np.linspace(1, 0, nsteps)).to(device, dtype=x_0.dtype),
-        method="midpoint",
-    )
-    return x_t[-1]
-
-
-def generate_hl(model, shape, cond=None, nsteps=512, device="cuda") -> torch.Tensor:
-    x = torch.randn(*shape).to(device)  # x_T ~ N(0, 1)
-    nsample = x.shape[0]
-
-    x_0 = get_ad_eps_hl(x)
-
-    def ode_wrapper(t, x_t):
-        time = t * torch.ones((nsample,)).to(device)
-        v = model(x_t, time, cond)
         return v
 
     x_t = odeint(
