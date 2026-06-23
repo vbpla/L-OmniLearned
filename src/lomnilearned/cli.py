@@ -41,10 +41,6 @@ def train(
         False, help="Use additional features beyond kinematic information"
     ),
     num_add: int = typer.Option(4, help="Number of additional features"),
-    zero_add: bool = typer.Option(
-        False,
-        help="Load the model with additional blocks but zero the inputs from the dataloader",
-    ),
     use_event_loss: bool = typer.Option(
         False, help="Use additional classification loss between physics process"
     ),
@@ -98,7 +94,6 @@ def train(
         pid_dim,
         use_add,
         num_add,
-        zero_add,
         use_event_loss,
         num_classes,
         mode,

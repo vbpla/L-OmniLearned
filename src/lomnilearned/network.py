@@ -36,7 +36,6 @@ class PET2(nn.Module):
         mlp_drop=0.0,
         attn_drop=0.0,
         feature_drop=0.0,
-        skip=False,
     ):
         super().__init__()
         self.mode = mode
@@ -66,7 +65,6 @@ class PET2(nn.Module):
             add_info=add_info,
             add_dim=add_dim,
             use_time=self.mode in ["generator", "pretrain"],
-            skip=skip,
         )
 
         self.num_add = self.body.num_add
@@ -172,7 +170,6 @@ class PET_classifier(nn.Module):
                     act_layer=act_layer,
                     norm_layer=norm_layer,
                     num_tokens=self.num_tokens,
-                    skip=False,
                 )
                 for _ in range(num_transformers)
             ]
@@ -255,7 +252,6 @@ class PET_generator(nn.Module):
                     act_layer=act_layer,
                     norm_layer=norm_layer,
                     num_tokens=num_tokens,
-                    skip=False,
                 )
                 for _ in range(num_transformers)
             ]
@@ -320,7 +316,6 @@ class PET_body(nn.Module):
         add_info=False,
         add_dim=4,
         use_time=False,
-        skip=False,
     ):
         super().__init__()
         self.input_dim = input_dim
@@ -328,7 +323,6 @@ class PET_body(nn.Module):
         self.conditional = conditional
         self.pid = pid
         self.add_info = add_info
-        self.skip = skip
         self.embed = InputBlock(
             in_features=input_dim,
             hidden_features=int(mlp_ratio * base_dim),
@@ -388,58 +382,21 @@ class PET_body(nn.Module):
 
         self.num_heads = num_heads
 
-        if self.skip:
-            self.in_blocks = nn.ModuleList(
-                [
-                    AttBlock(
-                        dim=base_dim,
-                        num_heads=num_heads,
-                        mlp_ratio=mlp_ratio,
-                        attn_drop=attn_drop,
-                        mlp_drop=mlp_drop,
-                        act_layer=act_layer,
-                        norm_layer=norm_layer,
-                        num_tokens=num_tokens + self.num_add,
-                        skip=False,
-                    )
-                    for _ in range(num_transformers // 2)
-                ]
-            )
-
-            self.out_blocks = nn.ModuleList(
-                [
-                    AttBlock(
-                        dim=base_dim,
-                        num_heads=num_heads,
-                        mlp_ratio=mlp_ratio,
-                        attn_drop=attn_drop,
-                        mlp_drop=mlp_drop,
-                        act_layer=act_layer,
-                        norm_layer=norm_layer,
-                        num_tokens=num_tokens + self.num_add,
-                        skip=True,
-                    )
-                    for _ in range(num_transformers // 2)
-                ]
-            )
-
-        else:
-            self.in_blocks = nn.ModuleList(
-                [
-                    AttBlock(
-                        dim=base_dim,
-                        num_heads=num_heads,
-                        mlp_ratio=mlp_ratio,
-                        attn_drop=attn_drop,
-                        mlp_drop=mlp_drop,
-                        act_layer=act_layer,
-                        norm_layer=norm_layer,
-                        num_tokens=num_tokens + self.num_add,
-                        skip=False,
-                    )
-                    for _ in range(num_transformers)
-                ]
-            )
+        self.in_blocks = nn.ModuleList(
+            [
+                AttBlock(
+                    dim=base_dim,
+                    num_heads=num_heads,
+                    mlp_ratio=mlp_ratio,
+                    attn_drop=attn_drop,
+                    mlp_drop=mlp_drop,
+                    act_layer=act_layer,
+                    norm_layer=norm_layer,
+                    num_tokens=num_tokens + self.num_add,
+                )
+                for _ in range(num_transformers)
+            ]
+        )
 
         self.norm = norm_layer(base_dim)
 
@@ -486,13 +443,8 @@ class PET_body(nn.Module):
         attn_mask = ~(attn_mask.bool()).repeat_interleave(self.num_heads, dim=0)
         attn_mask = attn_mask.float() * -1e9
 
-        skips = []
         for ib, blk in enumerate(self.in_blocks):
             x = blk(x, mask=mask, attn_mask=attn_mask)
-            skips.append(x)
-        if self.skip:
-            for ib, blk in enumerate(self.out_blocks):
-                x = blk(x, mask=mask, attn_mask=attn_mask, skip=skips.pop())
 
         x = self.norm(x) * mask
         return x

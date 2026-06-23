@@ -2,25 +2,6 @@ import torch
 import torch.nn as nn
 
 
-class LayerScale(nn.Module):
-    def __init__(self, projection_dim, init_values=1e-3, channels_last=True):
-        super().__init__()
-        self.gamma = nn.Parameter(init_values * torch.ones(projection_dim))
-        self.channels_last = channels_last
-
-    def forward(self, x, mask=None):
-        if self.channels_last:
-            if mask is not None:
-                return x * self.gamma * mask.unsqueeze(-1)
-            else:
-                return x * self.gamma
-        else:
-            if mask is not None:
-                return x * self.gamma[:, None, None] * mask.unsqueeze(1)
-            else:
-                return x * self.gamma[:, None, None]
-
-
 class DynamicTanh(nn.Module):
     def __init__(self, normalized_shape, channels_last=True, alpha_init_value=0.5):
         super().__init__()
@@ -136,7 +117,6 @@ class AttBlock(nn.Module):
         act_layer=nn.GELU,
         norm_layer=nn.LayerNorm,
         num_tokens=1,
-        skip=False,
     ):
         super().__init__()
         self.norm1 = norm_layer(dim)
@@ -160,13 +140,9 @@ class AttBlock(nn.Module):
             norm_layer=norm_layer,
         )
 
-        self.skip_linear = nn.Linear(2 * dim, dim) if skip else None
         self.num_heads = num_heads
 
-    def forward(self, x, mask=None, attn_mask=None, skip=None):
-        if self.skip_linear is not None and skip is not None:
-            x = self.skip_linear(torch.cat([x, skip], dim=-1)) * mask
-
+    def forward(self, x, mask=None, attn_mask=None):
         x_norm = self.norm1(x * mask)
         x = (
             x
@@ -195,7 +171,6 @@ class TokenAttBlock(nn.Module):
         act_layer=nn.GELU,
         norm_layer=nn.LayerNorm,
         num_tokens=1,
-        skip=False,
     ):
         super().__init__()
 
@@ -219,13 +194,9 @@ class TokenAttBlock(nn.Module):
             norm_layer=norm_layer,
         )
 
-        self.skip_linear = nn.Linear(2 * dim, dim) if skip else None
         self.num_heads = num_heads
 
-    def forward(self, x, mask=None, skip=None):
-        if self.skip_linear is not None and skip is not None:
-            x = self.skip_linear(torch.cat([x, skip], dim=-1)) * mask
-
+    def forward(self, x, mask=None):
         tokens = x[:, : self.num_tokens]
         x = x[:, self.num_tokens :]
 

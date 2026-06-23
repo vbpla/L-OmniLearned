@@ -1,4 +1,3 @@
-from sklearn import metrics
 import os
 import numpy as np
 import torch
@@ -37,56 +36,6 @@ def get_model_parameters(model_size):
         raise ValueError(f"Invalid model size: {model_size}")
 
     return model_dict
-
-
-def print_metrics(y_preds_np, y_np, thresholds=[0.3, 0.5], background_class=0):
-    # Compute multiclass AUC
-    auc_ovo = metrics.roc_auc_score(
-        y_np,
-        y_preds_np if y_preds_np.shape[-1] > 2 else y_preds_np[:, -1],
-        multi_class="ovo",
-    )
-    print(f"AUC: {auc_ovo:.4f}\n")
-
-    accuracy = metrics.accuracy_score(y_np, np.argmax(y_preds_np, axis=1))
-
-    print(f"ACC: {accuracy:.4f}\n")
-
-    num_classes = y_preds_np.shape[1]
-
-    for signal_class in range(num_classes):
-        if signal_class == background_class:
-            continue
-
-        # Create binary labels: 1 for signal_class, 0 for background_class, ignore others
-        mask = (y_np == signal_class) | (y_np == background_class)
-        y_bin = (y_np[mask] == signal_class).astype(int)
-        scores_bin = y_preds_np[mask, signal_class] / (
-            y_preds_np[mask, signal_class] + y_preds_np[mask, background_class]
-        )
-
-        # Compute ROC
-        fpr, tpr, _ = metrics.roc_curve(y_bin, scores_bin)
-
-        print(f"Signal class {signal_class} vs Background class {background_class}:")
-
-        for threshold in thresholds:
-            bineff = np.argmax(tpr > threshold)
-            print(
-                "Class {} effS at {} 1.0/effB = {}".format(
-                    signal_class, tpr[bineff], 1.0 / fpr[bineff]
-                )
-            )
-
-
-def sum_reduce(num, device):
-    r"""Sum the tensor across the devices."""
-    if not torch.is_tensor(num):
-        rt = torch.tensor(num).to(device)
-    else:
-        rt = num.clone()
-    dist.all_reduce(rt, op=dist.ReduceOp.SUM)
-    return rt
 
 
 def pad_array(tensor_list, M: int = 150) -> torch.Tensor:
@@ -157,7 +106,6 @@ def get_class_loss(weight, pred, y, class_cost, use_event_loss=False, logs={}):
 def get_loss(
     outputs,
     y,
-    mode,
     class_cost,
     gen_cost,
     use_event_loss,
@@ -356,21 +304,7 @@ def shadow_copy(model):
     return ema_model
 
 
-def gather_tensors(x):
-    """
-    If running under DDP, all_gather x from every rank, concat, then return as numpy.
-    Otherwise just .cpu().numpy().
-    """
-    if dist.is_initialized():
-        ws = dist.get_world_size()
-        # pre‐allocate one buffer per rank
-        buf = [torch.zeros_like(x) for _ in range(ws)]
-        dist.all_gather(buf, x)
-        x = torch.cat(buf, dim=0)
-    return x.cpu()
-
-
-def get_param_groups(model, wd, lr, lr_factor=1.0, fine_tune=False, freeze=False):
+def get_param_groups(model, wd, lr, lr_factor=1.0, fine_tune=False):
     no_decay, decay = [], []
     new_layer_no_decay, new_layer_decay = [], []
 
@@ -415,19 +349,6 @@ def get_param_groups(model, wd, lr, lr_factor=1.0, fine_tune=False, freeze=False
         param_groups.append(
             {"params": new_layer_no_decay, "weight_decay": 0.0, "lr": new_layer_lr}
         )
-
-    if fine_tune and freeze:
-        # Freeze body parts but input embeddings
-        for name, param in model.body.named_parameters():
-            if (
-                name.startswith("embed.")
-                or name.startswith("cond.")
-                or name.startswith("add_embed.")
-                or name.startswith("token")
-            ):
-                continue
-            else:
-                param.requires_grad = False
 
     return param_groups
 
