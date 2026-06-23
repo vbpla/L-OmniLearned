@@ -106,10 +106,12 @@ items axis) and avoids adopting the sparse `ptr`/`xformers` stack.
    equivariant path is additive.
 3. **Coordinate adapter**: `(eta, phi, log pT, log E) ↔ (E, px, py, pz)` both
    directions; preserve the validity-mask column and confirm log conventions.
-4. **Masking bridge**: confirm how `lgatr`'s attention backend consumes a mask in
-   the **dense** convention (additive `[B, N, N]` / key-padding) and build it from
-   the existing boolean mask. Resolve with a tiny standalone test **before**
-   building on top — this is the highest-risk integration point.
+4. **Masking bridge**: confirm how `lgatr`'s attention consumes a mask and build
+   it from the existing boolean mask. Resolve with a tiny standalone test
+   **before** building on top — historically the highest-risk integration point,
+   but see the `tagger-quantization` reference below: a materialized `torch`
+   mask passed as `attn_mask` works through standard SDPA, so **xformers is not
+   required**.
 5. **Equivariance unit test** harness: boost inputs, assert classifier logits are
    invariant and generator velocities transform correctly. Reuse across stages.
 
@@ -219,6 +221,54 @@ so `PET2` orchestration and the training loop stay intact.
    `checkpoint_blocks`; dense padding may waste compute vs sparse.
 6. **Dependencies:** `lgatr` may pull `xformers`/specific torch — reconcile pins.
 7. **Equivariance tests** at every stage (Stage 0.5).
+
+---
+
+## Reference implementation: `~/tagger-quantization` (direct `lgatr`, xformers-optional)
+
+A tagging codebase that drives the **new `lgatr` package directly**
+(`from lgatr import embed_vector, extract_scalar`; `self.net(mv, s, **mask_kwarg)`)
+with the attention backend decoupled from xformers. The clean reference classes
+are `LGATrWrapper` / `LGATrSlimWrapper` in `experiments/tagging/wrappers.py`
+(used with `framesnet=IdentityFrames`, i.e. no LLoCa frames machinery). Concrete
+decisions we can lift:
+
+- **Masking bridge — resolves Stage 0.4.**
+  `experiments/misc.py::get_attention_mask(batch, attention_backend, dtype)`
+  returns a **kwargs dict** spliced into `net(mv, s, **kwargs)`, with a backend
+  switch: `xformers` (`attn_bias`), `flash` (`cu_seqlens`), `flex` (`block_mask`),
+  and — crucially — a **CPU fallback that materializes a plain `torch.tensor`
+  mask passed as `attn_mask`** (standard `scaled_dot_product_attention`). So
+  **lgatr does not need xformers**; we can build/materialize our own mask.
+- **Batching choice.** They keep a **flat token list + block-diagonal attention
+  mask** (sparse `ptr`/`batch`, then `unsqueeze(0)` a single batch dim), not dense
+  `[B, N]` padding. This is a third option for our dense-vs-sparse decision and
+  avoids padding waste; the mask abstraction is what makes it backend-portable.
+- **Global token ≡ CLS — confirmed on the new API.** When not mean-aggregating,
+  prepend **one** global token per jet: a fixed reference fourmomentum (here set
+  to **zero**, then `embed_vector`) + a **one-hot scalar id** (`in_s_channels += 1`).
+  Read logits as `extract_scalar(mv_out)[..., 0]` at the `is_global` positions,
+  with `MeanAggregation` as the alternative.
+- **Classification head wiring — Stage 2.**
+  - full `LGATr`: `out_mv_channels = num_classes`; logits = grade-0 of the output
+    multivectors (`extract_scalar`).
+  - slim `LGATrSlim`: `out_s_channels = num_classes`; logits = the **scalar output
+    stream directly** (no multivector extraction).
+- **Variant switch — Stage 1.** Parallel `LGATrWrapper` / `LGATrSlimWrapper` over a
+  shared embedding confirm the full/slim split is clean on the new package.
+- **Input normalization — Stage 0.3.** Rescale fourmomenta (`/20`, the L-GATr
+  paper's ~20 GeV scale) **excluding spurions**.
+- **Hyperparameter reference** (`config/model/tag_lgatr.yaml`): `in_mv_channels=1`,
+  `hidden_mv_channels=16`, `hidden_s_channels=32`, `num_blocks=12`, attention
+  `num_heads=8, multi_query=false, increase_hidden_channels=2, head_scale=true`,
+  mlp `activation=gelu, increase_hidden_channels=2` — a starting point for the
+  Stage 1.4 size-preset mapping.
+
+**Net effect:** this repo is a direct template for **Stage 0.4 (masking)**, the
+**Stage 1 variant switch**, and the **Stage 2 classification head** — all against
+the exact `lgatr` API we target, and demonstrating xformers is optional. It does
+not cover generation (Stage 3), so the `lorentz-gatr-pretrain-new` `GATrCFM`
+remains the reference there.
 
 ---
 
