@@ -3,11 +3,10 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-# TODO: choose a package name and finalize packaging once the source
-# package is renamed away from `src/omnilearned`.
-name = "TODO-rename"
+name = "lomnilearned"
 version = "0.0.0"
-description = ""
+description = "A Lorentz-equivariant foundation model for jet physics"
+readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 dependencies = [
@@ -28,6 +27,18 @@ dependencies = [
 dev = [
     "pytest>=7.0.0",
     "ruff>=0.6.0",
+]
+
+[project.scripts]
+lomnilearned = "lomnilearned.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lomnilearned"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/lomnilearned",
+    "README.md",
 ]
 
 [tool.ruff]

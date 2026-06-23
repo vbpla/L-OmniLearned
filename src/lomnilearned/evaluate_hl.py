@@ -1,15 +1,15 @@
 import torch
-from omnilearned.network import MLPGEN
+from lomnilearned.network import MLPGEN
 from torch.utils.data import Dataset, DataLoader
 from torch.utils.data.distributed import DistributedSampler
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
-from omnilearned.utils import (
+from lomnilearned.utils import (
     is_master_node,
     ddp_setup,
     get_checkpoint_name,
 )
-from omnilearned.diffusion import generate_hl
+from lomnilearned.diffusion import generate_hl
 import os
 import numpy as np
 import h5py

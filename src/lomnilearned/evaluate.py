@@ -1,9 +1,9 @@
 import torch
-from omnilearned.network import PET2
-from omnilearned.dataloader import load_data
+from lomnilearned.network import PET2
+from lomnilearned.dataloader import load_data
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
-from omnilearned.utils import (
+from lomnilearned.utils import (
     is_master_node,
     ddp_setup,
     get_checkpoint_name,
@@ -11,7 +11,7 @@ from omnilearned.utils import (
     pad_array,
     get_model_parameters,
 )
-from omnilearned.diffusion import generate
+from lomnilearned.diffusion import generate
 import os
 import numpy as np
 import h5py

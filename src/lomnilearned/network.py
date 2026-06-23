@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 
 
-from omnilearned.layers import (
+from lomnilearned.layers import (
     NoScaleDropout,
     InteractionBlock,
     LocalEmbeddingBlock,
@@ -12,7 +12,7 @@ from omnilearned.layers import (
     InputBlock,
     TokenAttBlock,
 )
-from omnilearned.diffusion import MPFourier, perturb, get_logsnr_alpha_sigma
+from lomnilearned.diffusion import MPFourier, perturb, get_logsnr_alpha_sigma
 
 
 class PET2(nn.Module):

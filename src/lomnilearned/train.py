@@ -2,14 +2,14 @@ import json
 import numpy as np
 import torch
 import torch.nn as nn
-from omnilearned.network import PET2
-from omnilearned.dataloader import load_data
+from lomnilearned.network import PET2
+from lomnilearned.dataloader import load_data
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
 from pytorch_optimizer import Lion
 from diffusers.optimization import get_cosine_schedule_with_warmup
 
-from omnilearned.utils import (
+from lomnilearned.utils import (
     is_master_node,
     ddp_setup,
     get_param_groups,

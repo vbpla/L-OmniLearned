@@ -1,10 +1,10 @@
 import typer
 
-from omnilearned.train import run as run_training
-from omnilearned.evaluate import run as run_evaluation
-from omnilearned.dataloader import load_data
-from omnilearned.train_hl import run as run_training_hl
-from omnilearned.evaluate_hl import run as run_evaluation_hl
+from lomnilearned.train import run as run_training
+from lomnilearned.evaluate import run as run_evaluation
+from lomnilearned.dataloader import load_data
+from lomnilearned.train_hl import run as run_training_hl
+from lomnilearned.evaluate_hl import run as run_evaluation_hl
 
 app = typer.Typer(
     help="OmniLearned: A unified deep learning approach for particle physics",

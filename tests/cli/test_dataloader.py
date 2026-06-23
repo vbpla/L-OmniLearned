@@ -3,7 +3,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from omnilearned.cli import app
+from lomnilearned.cli import app
 
 runner = CliRunner()
 

@@ -2,21 +2,21 @@ import json
 import numpy as np
 import torch
 import torch.nn as nn
-from omnilearned.network import MLPGEN
-from omnilearned.dataloader import load_data
+from lomnilearned.network import MLPGEN
+from lomnilearned.dataloader import load_data
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
 from pytorch_optimizer import Lion
 from diffusers.optimization import get_cosine_schedule_with_warmup
 
-from omnilearned.utils import (
+from lomnilearned.utils import (
     is_master_node,
     ddp_setup,
     get_checkpoint_name,
     shadow_copy,
 )
 
-from omnilearned.diffusion import perturb_hl
+from lomnilearned.diffusion import perturb_hl
 
 import time
 import os

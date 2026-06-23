@@ -18,7 +18,7 @@ export LRFACTOR=20.
 
 export NEVT=100
 
-cmd="omnilearned train  -o /pscratch/sd/v/vmikuni/PET/checkpoints/ --save-tag fine_tune_camels_noint_s_$NEVT --dataset camels --epoch $REPOCHS --lr $LR --size small --fine-tune --pretrain-tag pretrain_s --lr-factor $LRFACTOR --wd $WD --num-classes 2 --num-feat 3 --batch $BATCH  --mode regression  --nevts 6 --num-coord 3"
+cmd="lomnilearned train  -o /pscratch/sd/v/vmikuni/PET/checkpoints/ --save-tag fine_tune_camels_noint_s_$NEVT --dataset camels --epoch $REPOCHS --lr $LR --size small --fine-tune --pretrain-tag pretrain_s --lr-factor $LRFACTOR --wd $WD --num-classes 2 --num-feat 3 --batch $BATCH  --mode regression  --nevts 6 --num-coord 3"
 
 set -x
 srun -l -u \
@@ -30,7 +30,7 @@ srun -l -u \
 
 
 
-cmd="omnilearned train  -o /pscratch/sd/v/vmikuni/PET/checkpoints/ --save-tag fine_tune_v_camels_s_$NEVT --dataset camels --epoch $VEPOCHS --lr $LR --size small --fine-tune --pretrain-tag pretrain_s --lr-factor $LRFACTOR --wd $VWD  --num-classes 2 --num-feat 3 --batch $BATCH --mode segmentation --num-gen-classes 3 --nevts 6 --interaction-type astro --interaction-type astro --local-interaction --num-coord 3 --iterations 100"
+cmd="lomnilearned train  -o /pscratch/sd/v/vmikuni/PET/checkpoints/ --save-tag fine_tune_v_camels_s_$NEVT --dataset camels --epoch $VEPOCHS --lr $LR --size small --fine-tune --pretrain-tag pretrain_s --lr-factor $LRFACTOR --wd $VWD  --num-classes 2 --num-feat 3 --batch $BATCH --mode segmentation --num-gen-classes 3 --nevts 6 --interaction-type astro --interaction-type astro --local-interaction --num-coord 3 --iterations 100"
 
 set -x
 srun -l -u \
@@ -42,7 +42,7 @@ srun -l -u \
 
 export NEVT=300
 
-cmd="omnilearned train  -o /pscratch/sd/v/vmikuni/PET/checkpoints/ --save-tag fine_tune_camels_s_$NEVT --dataset camels --epoch $REPOCHS --lr $LR --size small --fine-tune --pretrain-tag pretrain_s --lr-factor $LRFACTOR --wd $WD  --num-classes 2 --num-feat 3 --batch $BATCH  --mode regression  --nevts 19  --wandb --interaction-type astro --local-interaction --num-coord 3"
+cmd="lomnilearned train  -o /pscratch/sd/v/vmikuni/PET/checkpoints/ --save-tag fine_tune_camels_s_$NEVT --dataset camels --epoch $REPOCHS --lr $LR --size small --fine-tune --pretrain-tag pretrain_s --lr-factor $LRFACTOR --wd $WD  --num-classes 2 --num-feat 3 --batch $BATCH  --mode regression  --nevts 19  --wandb --interaction-type astro --local-interaction --num-coord 3"
 
 set -x
 srun -l -u \
@@ -52,7 +52,7 @@ srun -l -u \
     "
 
 
-cmd="omnilearned train  -o /pscratch/sd/v/vmikuni/PET/checkpoints/ --save-tag fine_tune_v_camels_s_$NEVT --dataset camels --epoch $VEPOCHS --lr $LR --size small --fine-tune --pretrain-tag pretrain_s --lr-factor $LRFACTOR --wd $VWD  --num-classes 2 --num-feat 3 --batch $BATCH --mode segmentation --num-gen-classes 3 --nevts 19  --interaction-type astro --local-interaction --num-coord 3"
+cmd="lomnilearned train  -o /pscratch/sd/v/vmikuni/PET/checkpoints/ --save-tag fine_tune_v_camels_s_$NEVT --dataset camels --epoch $VEPOCHS --lr $LR --size small --fine-tune --pretrain-tag pretrain_s --lr-factor $LRFACTOR --wd $VWD  --num-classes 2 --num-feat 3 --batch $BATCH --mode segmentation --num-gen-classes 3 --nevts 19  --interaction-type astro --local-interaction --num-coord 3"
 
 set -x
 srun -l -u \
@@ -64,7 +64,7 @@ srun -l -u \
 
 export NEVT=600
 
-cmd="omnilearned train  -o /pscratch/sd/v/vmikuni/PET/checkpoints/ --save-tag fine_tune_camels_noint_s_$NEVT --dataset camels --epoch $REPOCHS --lr $LR --size small --fine-tune --pretrain-tag pretrain_s --lr-factor $LRFACTOR --wd $WD   --num-classes 2 --num-feat 3 --batch $BATCH  --mode regression --num-coord 3 --local-interaction --interaction-type astro"
+cmd="lomnilearned train  -o /pscratch/sd/v/vmikuni/PET/checkpoints/ --save-tag fine_tune_camels_noint_s_$NEVT --dataset camels --epoch $REPOCHS --lr $LR --size small --fine-tune --pretrain-tag pretrain_s --lr-factor $LRFACTOR --wd $WD   --num-classes 2 --num-feat 3 --batch $BATCH  --mode regression --num-coord 3 --local-interaction --interaction-type astro"
 
 set -x
 srun -l -u \
@@ -75,7 +75,7 @@ srun -l -u \
 
 
 
-cmd="omnilearned train  -o /pscratch/sd/v/vmikuni/PET/checkpoints/ --save-tag fine_tune_v_camels_s_$NEVT --dataset camels --epoch $VEPOCHS --lr $LR --size small --fine-tune --pretrain-tag pretrain_s --lr-factor $LRFACTOR --wd $VWD  --num-classes 2 --num-feat 3 --batch $BATCH --mode segmentation --num-gen-classes 3 --num-coord 3  --local-interaction"
+cmd="lomnilearned train  -o /pscratch/sd/v/vmikuni/PET/checkpoints/ --save-tag fine_tune_v_camels_s_$NEVT --dataset camels --epoch $VEPOCHS --lr $LR --size small --fine-tune --pretrain-tag pretrain_s --lr-factor $LRFACTOR --wd $VWD  --num-classes 2 --num-feat 3 --batch $BATCH --mode segmentation --num-gen-classes 3 --num-coord 3  --local-interaction"
 
 set -x
 srun -l -u \
