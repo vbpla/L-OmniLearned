@@ -4,8 +4,6 @@ import torch.nn as nn
 
 from lomnilearned.layers import (
     NoScaleDropout,
-    InteractionBlock,
-    LocalEmbeddingBlock,
     MLP,
     AttBlock,
     DynamicTanh,
@@ -375,33 +373,6 @@ class PET_body(nn.Module):
             act_layer=act_layer,
         )
 
-        if self.use_int:
-            self.interaction = InteractionBlock(
-                hidden_features=base_dim,
-                out_features=num_heads,
-                # mlp_drop=mlp_drop,
-                act_layer=act_layer,
-                norm_layer=norm_layer,
-                int_type=int_type,
-                feature_drop=feature_drop,
-            )
-
-        self.local_physics = LocalEmbeddingBlock(
-            in_features=input_dim,
-            hidden_features=mlp_ratio * base_dim,
-            out_features=base_dim,
-            act_layer=act_layer,
-            mlp_drop=mlp_drop,
-            attn_drop=attn_drop,
-            norm_layer=norm_layer,
-            K=K,
-            num_heads=num_heads,
-            local_int=local_int,
-            int_type=int_type,
-            num_transformers=num_transf_local,
-            feature_drop=feature_drop,
-        )
-
         self.num_add = 0
         if self.conditional:
             self.cond_embed = nn.Sequential(
@@ -528,20 +499,7 @@ class PET_body(nn.Module):
         mask = x[:, :, 2:3] != 0
         token = self.token.expand(B, -1, -1)
 
-        x_embed, x = self.embed(x, mask)
-
-        # Move away zero-padded entries
-        coord_shift = 999.0 * (~mask).float()
-        local_features, indices = self.local_physics(
-            coord_shift + x[:, :, : self.num_coord], x, mask
-        )
-
-        x_int = None
-        if self.use_int:
-            x_int = self.interaction(x, mask, indices)
-
-        # Combine local + global info
-        x = x_embed + local_features
+        x, _ = self.embed(x, mask)
         # Add classification tokens
 
         if pid is not None and self.pid:
@@ -566,19 +524,6 @@ class PET_body(nn.Module):
         attn_mask = mask.float() @ mask.float().transpose(-1, -2)
         attn_mask = ~(attn_mask.bool()).repeat_interleave(self.num_heads, dim=0)
         attn_mask = attn_mask.float() * -1e9
-
-        if self.use_int:
-            # Add the information of the interaction matrix
-            attn_mask[
-                :, self.num_tokens + self.num_add :, self.num_tokens + self.num_add :
-            ] = (
-                x_int
-                + attn_mask[
-                    :,
-                    self.num_tokens + self.num_add :,
-                    self.num_tokens + self.num_add :,
-                ]
-            )
 
         skips = []
         for ib, blk in enumerate(self.in_blocks):

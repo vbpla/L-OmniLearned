@@ -453,9 +453,7 @@ def get_param_groups(model, wd, lr, lr_factor=1.0, fine_tune=False, freeze=False
                 "generator",
                 "body.cond",
                 "body.add_embed",
-                "body.local_physics",
                 "body.embed",
-                "body.interaction",
                 # "body.token",
             )
         )
@@ -493,7 +491,6 @@ def get_param_groups(model, wd, lr, lr_factor=1.0, fine_tune=False, freeze=False
         for name, param in model.body.named_parameters():
             if (
                 name.startswith("embed.")
-                or name.startswith("local_physics.")
                 or name.startswith("cond.")
                 or name.startswith("add_embed.")
                 or name.startswith("token")
