@@ -136,7 +136,6 @@ class AttBlock(nn.Module):
         act_layer=nn.GELU,
         norm_layer=nn.LayerNorm,
         num_tokens=1,
-        use_int=False,
         skip=False,
     ):
         super().__init__()
@@ -161,7 +160,6 @@ class AttBlock(nn.Module):
             norm_layer=norm_layer,
         )
 
-        self.use_int = use_int
         self.skip_linear = nn.Linear(2 * dim, dim) if skip else None
         self.num_heads = num_heads
 

@@ -329,11 +329,6 @@ def run(
     resuming: bool = False,
     num_feat: int = 4,
     model_size: str = "small",
-    interaction: bool = False,
-    local_interaction: bool = False,
-    num_coord: int = 2,
-    K: int = 10,
-    interaction_type: str = "lhc",
     conditional: bool = False,
     num_cond: bool = 3,
     use_pid: bool = False,
@@ -371,9 +366,6 @@ def run(
     # set up model
     model = PET2(
         input_dim=num_feat,
-        use_int=interaction,
-        local_int=local_interaction,
-        int_type=interaction_type,
         conditional=conditional,
         cond_dim=num_cond,
         pid=use_pid,
@@ -385,8 +377,6 @@ def run(
         mlp_drop=mlp_drop,
         attn_drop=attn_drop,
         feature_drop=feature_drop,
-        num_coord=num_coord,
-        K=K,
         **model_params,
     )
 

@@ -17,9 +17,6 @@ class PET2(nn.Module):
     def __init__(
         self,
         input_dim,
-        use_int=True,
-        local_int=True,
-        int_type="lhc",
         conditional=False,
         cond_dim=3,
         pid=False,
@@ -39,9 +36,7 @@ class PET2(nn.Module):
         mlp_drop=0.0,
         attn_drop=0.0,
         feature_drop=0.0,
-        K=15,
         skip=False,
-        num_coord=3,
     ):
         super().__init__()
         self.mode = mode
@@ -56,7 +51,6 @@ class PET2(nn.Module):
             input_dim,
             base_dim,
             num_transformers=num_transformers,
-            num_transf_local=num_transformers_head,
             num_heads=num_heads,
             mlp_ratio=mlp_ratio,
             norm_layer=norm_layer,
@@ -65,10 +59,6 @@ class PET2(nn.Module):
             attn_drop=attn_drop,
             feature_drop=feature_drop,
             num_tokens=num_tokens,
-            K=K,
-            use_int=use_int,
-            local_int=local_int,
-            int_type=int_type,
             conditional=conditional,
             cond_dim=cond_dim,
             pid=pid,
@@ -77,7 +67,6 @@ class PET2(nn.Module):
             add_dim=add_dim,
             use_time=self.mode in ["generator", "pretrain"],
             skip=skip,
-            num_coord=num_coord,
         )
 
         self.num_add = self.body.num_add
@@ -283,7 +272,6 @@ class PET_generator(nn.Module):
                     norm_layer=norm_layer,
                     num_tokens=num_tokens,
                     skip=False,
-                    use_int=False,
                 )
                 for _ in range(num_transformers)
             ]
@@ -333,7 +321,6 @@ class PET_body(nn.Module):
         input_dim,
         base_dim,
         num_transformers=2,
-        num_transf_local=2,
         num_heads=4,
         mlp_ratio=2,
         norm_layer=DynamicTanh,
@@ -342,10 +329,6 @@ class PET_body(nn.Module):
         attn_drop=0.1,
         feature_drop=0.0,
         num_tokens=4,
-        K=10,
-        use_int=True,
-        local_int=True,
-        int_type="lhc",
         conditional=False,
         cond_dim=3,
         pid=False,
@@ -354,17 +337,14 @@ class PET_body(nn.Module):
         add_dim=4,
         use_time=False,
         skip=False,
-        num_coord=3,
     ):
         super().__init__()
         self.input_dim = input_dim
-        self.use_int = use_int
         self.use_time = use_time
         self.conditional = conditional
         self.pid = pid
         self.add_info = add_info
         self.skip = skip
-        self.num_coord = num_coord
         self.embed = InputBlock(
             in_features=input_dim,
             hidden_features=int(mlp_ratio * base_dim),
@@ -437,7 +417,6 @@ class PET_body(nn.Module):
                         norm_layer=norm_layer,
                         num_tokens=num_tokens + self.num_add,
                         skip=False,
-                        use_int=use_int,
                     )
                     for _ in range(num_transformers // 2)
                 ]
@@ -455,7 +434,6 @@ class PET_body(nn.Module):
                         norm_layer=norm_layer,
                         num_tokens=num_tokens + self.num_add,
                         skip=True,
-                        use_int=use_int,
                     )
                     for _ in range(num_transformers // 2)
                 ]
@@ -474,7 +452,6 @@ class PET_body(nn.Module):
                         norm_layer=norm_layer,
                         num_tokens=num_tokens + self.num_add,
                         skip=False,
-                        use_int=use_int,
                     )
                     for _ in range(num_transformers)
                 ]
