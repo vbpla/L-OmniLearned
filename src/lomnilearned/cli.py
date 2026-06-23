@@ -45,7 +45,6 @@ def train(
         False,
         help="Load the model with additional blocks but zero the inputs from the dataloader",
     ),
-    use_clip: bool = typer.Option(False, help="Use CLIP loss during training"),
     use_event_loss: bool = typer.Option(
         False, help="Use additional classification loss between physics process"
     ),
@@ -100,7 +99,6 @@ def train(
         use_add,
         num_add,
         zero_add,
-        use_clip,
         use_event_loss,
         num_classes,
         mode,

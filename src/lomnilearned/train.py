@@ -13,7 +13,6 @@ from lomnilearned.utils import (
     is_master_node,
     ddp_setup,
     get_param_groups,
-    CLIPLoss,
     get_checkpoint_name,
     shadow_copy,
     get_loss,
@@ -31,13 +30,12 @@ torch._dynamo.config.verbose = False
 
 
 def get_logs(device):
-    logs_buff = torch.zeros((5), dtype=torch.float32, device=device)
+    logs_buff = torch.zeros((4), dtype=torch.float32, device=device)
     logs = {}
     logs["loss"] = logs_buff[0].view(-1)
     logs["loss_class"] = logs_buff[1].view(-1)
     logs["loss_gen"] = logs_buff[2].view(-1)
-    logs["loss_clip"] = logs_buff[3].view(-1)
-    logs["loss_class_event"] = logs_buff[4].view(-1)
+    logs["loss_class_event"] = logs_buff[3].view(-1)
     return logs
 
 
@@ -50,8 +48,6 @@ def train_step(
     scheduler,
     mode,
     device,
-    clip_loss=CLIPLoss(),
-    use_clip=False,
     use_event_loss=False,
     iterations_per_epoch=-1,
     use_amp=False,
@@ -97,8 +93,6 @@ def train_step(
                 class_cost,
                 gen_cost,
                 use_event_loss,
-                use_clip,
-                clip_loss,
                 logs,
             )
 
@@ -136,8 +130,6 @@ def val_step(
     gen_cost,
     mode,
     device,
-    clip_loss=CLIPLoss(),
-    use_clip=False,
     use_event_loss=False,
     iterations_per_epoch=-1,
 ):
@@ -173,8 +165,6 @@ def val_step(
                 class_cost,
                 gen_cost,
                 use_event_loss,
-                use_clip,
-                clip_loss,
                 logs,
             )
 
@@ -198,7 +188,6 @@ def train_model(
     patience=500,
     loss_class=nn.CrossEntropyLoss(),
     loss_gen=nn.MSELoss(),
-    use_clip=False,
     use_event_loss=False,
     output_dir="",
     save_tag="",
@@ -238,7 +227,6 @@ def train_model(
             lr_scheduler,
             mode,
             device,
-            use_clip=use_clip,
             use_event_loss=use_event_loss,
             iterations_per_epoch=iterations_per_epoch,
             use_amp=use_amp,
@@ -253,7 +241,6 @@ def train_model(
             loss_gen,
             mode,
             device,
-            use_clip=use_clip,
             use_event_loss=use_event_loss,
             iterations_per_epoch=iterations_per_epoch,
         )
@@ -275,10 +262,6 @@ def train_model(
             print(
                 f"Gen Loss: {train_logs['loss_gen']:.4f}, Gen Val Loss: {val_logs['loss_gen']:.4f}"
             )
-            if use_clip:
-                print(
-                    f"CLIP loss: {train_logs['loss_clip']:.4f}, CLIP Val Loss: {val_logs['loss_clip']:.4f}"
-                )
             print(
                 "Time taken for epoch {} is {} sec".format(epoch, time.time() - start)
             )
@@ -337,7 +320,6 @@ def run(
     use_add: bool = False,
     num_add: int = 4,
     zero_add: bool = False,
-    use_clip: bool = False,
     use_event_loss: bool = False,
     num_classes: int = 2,
     mode: str = "classifier",
@@ -555,7 +537,6 @@ def run(
         loss_gen=loss_gen,
         output_dir=outdir,
         save_tag=save_tag,
-        use_clip=use_clip,
         use_event_loss=use_event_loss,
         iterations_per_epoch=iterations,
         epoch_init=epoch_init,

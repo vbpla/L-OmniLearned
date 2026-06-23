@@ -2,12 +2,9 @@ from sklearn import metrics
 import os
 import numpy as np
 import torch
-import torch.nn as nn
-from typing import Tuple
 from copy import deepcopy
 import torch.distributed as dist
 from torch.distributed import init_process_group, get_rank
-import torch.nn.functional as F
 import requests
 
 
@@ -80,53 +77,6 @@ def print_metrics(y_preds_np, y_np, thresholds=[0.3, 0.5], background_class=0):
                     signal_class, tpr[bineff], 1.0 / fpr[bineff]
                 )
             )
-
-
-class CLIPLoss(nn.Module):
-    # From AstroCLIP: https://github.com/PolymathicAI/AstroCLIP/blob/main/astroclip/models/astroclip.py#L117
-    def get_logits(
-        self,
-        clean_features: torch.FloatTensor,
-        perturbed_features: torch.FloatTensor,
-        logit_scale: float,
-    ) -> Tuple[torch.FloatTensor, torch.FloatTensor]:
-        # Normalize image features
-        clean_features = F.normalize(clean_features, dim=-1, eps=1e-3)
-
-        # Normalize spectrum features
-        perturbed_features = F.normalize(perturbed_features, dim=-1, eps=1e-3)
-
-        # Calculate the logits for the image and spectrum features
-
-        logits_per_clean = logit_scale * clean_features @ perturbed_features.T
-        return logits_per_clean, logits_per_clean.T
-
-    def forward(
-        self,
-        clean_features: torch.FloatTensor,
-        perturbed_features: torch.FloatTensor,
-        weight=None,
-        logit_scale: float = 2.74,
-        output_dict: bool = False,
-    ) -> torch.FloatTensor:
-        # Get the logits for the clean and perturbed features
-        logits_per_clean, logits_per_perturbed = self.get_logits(
-            clean_features, perturbed_features, logit_scale
-        )
-
-        # Calculate the contrastive loss
-        labels = torch.arange(
-            logits_per_clean.shape[0], device=clean_features.device, dtype=torch.long
-        )
-        total_loss = (
-            F.cross_entropy(logits_per_clean, labels, reduction="none")
-            + F.cross_entropy(logits_per_perturbed, labels, reduction="none")
-        ) / 2
-        if weight is not None:
-            total_loss = torch.mean(weight * total_loss)
-        else:
-            total_loss = total_loss.mean()
-        return {"contrastive_loss": total_loss} if output_dict else total_loss
 
 
 def sum_reduce(num, device):
@@ -211,8 +161,6 @@ def get_loss(
     class_cost,
     gen_cost,
     use_event_loss,
-    use_clip,
-    clip_loss,
     logs,
 ):
     loss = 0.0
@@ -236,24 +184,6 @@ def get_loss(
 
         logs["loss_gen"] += loss_gen.detach()
         loss = loss + loss_gen
-
-    if outputs["y_perturb"] is not None:
-        counts = torch.bincount(y, minlength=outputs["y_pred"].shape[-1]).float()
-        class_weights = 1.0 / (counts + 1e-6)
-        weights = class_weights[y]
-        weights = outputs["alpha"].squeeze() * weights / weights.mean()
-        loss = loss + get_class_loss(
-            weights, outputs["y_perturb"], y, class_cost, use_event_loss, logs
-        )
-
-    if use_clip and outputs["z_body"] is not None and outputs["x_body"] is not None:
-        loss_clip = clip_loss(
-            outputs["x_body"].view(outputs["x_body"].shape[0], -1),
-            outputs["z_body"].view(outputs["x_body"].shape[0], -1),
-            weight=outputs["alpha"],
-        )
-        loss = loss + loss_clip
-        logs["loss_clip"] += loss_clip.detach()
 
     logs["loss"] += loss.detach()
     return loss

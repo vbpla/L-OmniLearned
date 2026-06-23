@@ -10,7 +10,7 @@ from lomnilearned.layers import (
     InputBlock,
     TokenAttBlock,
 )
-from lomnilearned.diffusion import MPFourier, perturb, get_logsnr_alpha_sigma
+from lomnilearned.diffusion import MPFourier, perturb
 
 
 class PET2(nn.Module):
@@ -123,18 +123,9 @@ class PET2(nn.Module):
         return {"norm", "token"}
 
     def forward(self, x, y, cond=None, pid=None, add_info=None):
-        y_pred, y_perturb, z_pred, v, v_weight, x_body, z_body = (
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
+        y_pred, z_pred, v, v_weight = None, None, None, None
 
         time = torch.rand(size=(x.shape[0],)).to(x.device)
-        _, alpha, sigma = get_logsnr_alpha_sigma(time)
 
         if self.mode in ["generator", "pretrain"]:
             z, v, v_weight = perturb(x, time)
@@ -143,20 +134,13 @@ class PET2(nn.Module):
 
         if self.mode in ["classifier", "pretrain"]:
             x_body = self.body(x, cond, pid, add_info, torch.zeros_like(time))
-
             y_pred = self.classifier(x_body)
-            if self.mode == "pretrain":
-                y_perturb = self.classifier(z_body)
 
         return {
             "y_pred": y_pred,
-            "y_perturb": y_perturb,
             "z_pred": z_pred,
             "v": v,
             "v_weight": v_weight,
-            "x_body": x_body,
-            "z_body": z_body,
-            "alpha": alpha**2,
         }
 
 
