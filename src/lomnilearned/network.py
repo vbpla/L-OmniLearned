@@ -30,7 +30,6 @@ class PET2(nn.Module):
         add_dim=4,
         mode="classifier",
         num_classes=2,
-        num_gen_classes=1,
         base_dim=128,
         num_transformers=2,
         num_transformers_head=2,
@@ -51,9 +50,6 @@ class PET2(nn.Module):
         if self.mode not in [
             "classifier",
             "generator",
-            "regression",
-            "segmentation",
-            "ftag",
             "pretrain",
         ]:
             raise ValueError(f"Mode '{self.mode}' not supported.")
@@ -91,8 +87,8 @@ class PET2(nn.Module):
         self.classifier = None
         self.generator = None
 
-        use_classifier = self.mode in ["classifier", "ftag", "regression", "pretrain"]
-        use_generator = self.mode in ["generator", "segmentation", "ftag", "pretrain"]
+        use_classifier = self.mode in ["classifier", "pretrain"]
+        use_generator = self.mode in ["generator", "pretrain"]
         if use_classifier:
             self.classifier = PET_classifier(
                 base_dim,
@@ -109,9 +105,7 @@ class PET2(nn.Module):
 
         if use_generator:
             self.generator = PET_generator(
-                input_dim
-                if num_gen_classes == 1
-                else num_gen_classes,  # diffusion or segmentation
+                input_dim,
                 base_dim,
                 num_transformers=num_transformers_head,
                 num_heads=num_heads,
@@ -123,7 +117,7 @@ class PET2(nn.Module):
                 num_tokens=num_tokens,
                 num_add=self.num_add,
                 num_classes=num_classes,
-                skip_pid=(num_classes == 1) | (self.mode == "segmentation"),
+                skip_pid=(num_classes == 1),
             )
 
         self.initialize_weights()
@@ -160,21 +154,12 @@ class PET2(nn.Module):
             z_body = self.body(z, cond, pid, add_info, time)
             z_pred = self.generator(z_body, y)
 
-        if self.mode in [
-            "classifier",
-            "regression",
-            "segmentation",
-            "pretrain",
-            "ftag",
-        ]:
+        if self.mode in ["classifier", "pretrain"]:
             x_body = self.body(x, cond, pid, add_info, torch.zeros_like(time))
 
-            if self.mode in ["classifier", "pretrain", "regression", "ftag"]:
-                y_pred = self.classifier(x_body)
+            y_pred = self.classifier(x_body)
             if self.mode == "pretrain":
                 y_perturb = self.classifier(z_body)
-            if self.mode == "ftag" or self.mode == "segmentation":
-                z_pred = self.generator(x_body, y)
 
         return {
             "y_pred": y_pred,

@@ -45,7 +45,7 @@ def collate_point_cloud(batch, max_part=5000):
     result = {"X": truncated_X, "y": labels}
 
     # Handle optional fields in a loop to reduce code duplication
-    optional_fields = ["cond", "pid", "add_info", "data_pid", "vertex_pid"]
+    optional_fields = ["cond", "pid", "add_info"]
     for field in optional_fields:
         if all(field in item for item in batch):
             stacked = torch.stack([item[field] for item in batch])
@@ -172,12 +172,7 @@ class HEPDataset(Dataset):
 
         label = f["pid"][sample_idx]
 
-        if self.mode == "regression":
-            pid_dtype = torch.float32
-        else:
-            pid_dtype = torch.int64
-
-        sample["y"] = torch.tensor(label - self.label_shift, dtype=pid_dtype)
+        sample["y"] = torch.tensor(label - self.label_shift, dtype=torch.int64)
         if "global" in f and self.use_cond:
             sample["cond"] = torch.tensor(f["global"][sample_idx], dtype=torch.float32)
 
@@ -191,16 +186,6 @@ class HEPDataset(Dataset):
             # Assume any additional info appears last
             sample["add_info"] = sample["X"][:, -self.num_add :]
             sample["X"] = sample["X"][:, : -self.num_add]
-
-        if self.mode in ["segmentation", "ftag"]:
-            if self.mode == "segmentation":
-                data_dtype = torch.float32
-            elif self.mode == "ftag":
-                data_dtype = torch.int64
-
-            sample["data_pid"] = torch.tensor(
-                f["data_pid"][sample_idx], dtype=data_dtype
-            )
 
         return sample
 

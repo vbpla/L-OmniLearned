@@ -34,7 +34,7 @@ def eval_model(
 ):
     prediction, cond, labels = test_step(model, test_loader, mode, device)
 
-    if mode in ["classifier", "regression", "segmentation"]:
+    if mode == "classifier":
         if use_event_loss:
             np.savez(
                 os.path.join(outdir, f"outputs_{save_tag}_{dataset}_{rank}.npz"),
@@ -44,10 +44,7 @@ def eval_model(
                 cond=cond.cpu().numpy() if cond is not None else [],
             )
         else:
-            if mode == "classifier":
-                prediction = prediction.softmax(-1).cpu().numpy()
-            else:
-                prediction = prediction.cpu().numpy()
+            prediction = prediction.softmax(-1).cpu().numpy()
 
             np.savez(
                 os.path.join(outdir, f"outputs_{save_tag}_{dataset}_{rank}.npz"),
@@ -91,22 +88,16 @@ def test_step(
         }
 
         with torch.no_grad():
-            if mode in ["classifier", "regression", "segmentation"]:
+            if mode == "classifier":
                 outputs = model(X, y, **model_kwargs)
-                output_name = (
-                    "y_pred" if mode in ["classifier", "regression"] else "z_pred"
-                )
-                preds.append(outputs[output_name])
+                preds.append(outputs["y_pred"])
 
             elif mode == "generator":
                 assert "cond" in model_kwargs, (
                     "ERROR, conditioning variables not passed to model"
                 )
                 preds.append(generate(model, y, X.shape, **model_kwargs))
-        if mode == "segmentation":
-            labels.append(batch["data_pid"].to(device))
-        else:
-            labels.append(y)
+        labels.append(y)
 
         conds.append(batch["cond"])
         if mode == "generator":
@@ -149,7 +140,6 @@ def run(
     num_add: int = 4,
     use_event_loss: bool = False,
     num_classes: int = 2,
-    num_gen_classes: int = 1,
     mode: str = "classifier",
     batch: int = 64,
     num_workers: int = 16,
@@ -172,7 +162,6 @@ def run(
         add_dim=num_add,
         mode=mode,
         num_classes=num_classes,
-        num_gen_classes=num_gen_classes,
         num_coord=num_coord,
         K=K,
         **model_params,

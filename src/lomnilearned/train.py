@@ -85,11 +85,6 @@ def train_step(
             if key in batch
         }
 
-        if batch.get("data_pid") is not None:
-            data_pid = batch["data_pid"].to(device)
-        else:
-            data_pid = None
-
         with amp.autocast(
             "cuda:{}".format(device) if torch.cuda.is_available() else "cpu",
             enabled=use_amp,
@@ -105,7 +100,6 @@ def train_step(
                 use_clip,
                 clip_loss,
                 logs,
-                data_pid=data_pid,
             )
 
         if use_amp and gscaler is not None:
@@ -170,11 +164,6 @@ def val_step(
             if key in batch
         }
 
-        if batch.get("data_pid") is not None:
-            data_pid = batch["data_pid"].to(device)
-        else:
-            data_pid = None
-
         with torch.no_grad():
             outputs = model(X, y, **model_kwargs)
             get_loss(
@@ -187,7 +176,6 @@ def val_step(
                 use_clip,
                 clip_loss,
                 logs,
-                data_pid=data_pid,
             )
 
     if dist.is_initialized():
@@ -357,7 +345,6 @@ def run(
     use_clip: bool = False,
     use_event_loss: bool = False,
     num_classes: int = 2,
-    num_gen_classes: int = 1,
     mode: str = "classifier",
     batch: int = 64,
     iterations: int = -1,
@@ -395,7 +382,6 @@ def run(
         add_dim=num_add,
         mode=mode,
         num_classes=num_classes,
-        num_gen_classes=num_gen_classes,
         mlp_drop=mlp_drop,
         attn_drop=attn_drop,
         feature_drop=feature_drop,
@@ -563,15 +549,8 @@ def run(
     else:
         run = None
 
-    if mode == "regression":
-        loss_class = nn.MSELoss(reduction="none")
-    else:
-        loss_class = nn.CrossEntropyLoss(reduction="none")
-
-    if mode == "ftag":
-        loss_gen = nn.CrossEntropyLoss(reduction="none")
-    else:
-        loss_gen = nn.MSELoss(reduction="none")
+    loss_class = nn.CrossEntropyLoss(reduction="none")
+    loss_gen = nn.MSELoss(reduction="none")
 
     train_model(
         model,

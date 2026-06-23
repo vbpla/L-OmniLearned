@@ -214,56 +214,30 @@ def get_loss(
     use_clip,
     clip_loss,
     logs,
-    data_pid=None,
 ):
     loss = 0.0
     if outputs["y_pred"] is not None:
-        if mode == "regression":
-            loss_class = torch.mean(class_cost(outputs["y_pred"], y))
-            logs["loss_class"] += loss_class.detach()
-        else:
-            counts = torch.bincount(y, minlength=outputs["y_pred"].shape[-1]).float()
-            class_weights = 1.0 / (counts + 1e-6)
-            weights = class_weights[y]
-            weights = weights / weights.mean()
+        counts = torch.bincount(y, minlength=outputs["y_pred"].shape[-1]).float()
+        class_weights = 1.0 / (counts + 1e-6)
+        weights = class_weights[y]
+        weights = weights / weights.mean()
 
-            loss_class = get_class_loss(
-                weights, outputs["y_pred"], y, class_cost, use_event_loss, logs
-            )
+        loss_class = get_class_loss(
+            weights, outputs["y_pred"], y, class_cost, use_event_loss, logs
+        )
 
         loss = loss + loss_class
 
     if outputs["z_pred"] is not None:
-        if data_pid is not None:
-            if mode == "segmentation":
-                data_pid = data_pid.reshape((-1, data_pid.shape[-1]))
-                loss_gen = torch.mean(
-                    gen_cost(
-                        outputs["z_pred"].reshape((-1, outputs["z_pred"].shape[-1])),
-                        data_pid,
-                    )
-                )
-            else:
-                data_pid = data_pid.reshape((-1))
-                mask = data_pid != -1  # -1 is associated to zero-pdded entries
-                loss_gen = torch.mean(
-                    gen_cost(
-                        outputs["z_pred"].reshape((-1, outputs["z_pred"].shape[-1]))[
-                            mask
-                        ],
-                        data_pid[mask],
-                    )
-                )
-        else:
-            nonzero = (outputs["v"][:, :, 0] != 0).sum(1)
-            loss_gen = outputs["v_weight"] * gen_cost(outputs["v"], outputs["z_pred"])
-            loss_gen = loss_gen.sum((1, 2)) / nonzero
-            loss_gen = loss_gen.mean()
+        nonzero = (outputs["v"][:, :, 0] != 0).sum(1)
+        loss_gen = outputs["v_weight"] * gen_cost(outputs["v"], outputs["z_pred"])
+        loss_gen = loss_gen.sum((1, 2)) / nonzero
+        loss_gen = loss_gen.mean()
 
         logs["loss_gen"] += loss_gen.detach()
         loss = loss + loss_gen
 
-    if outputs["y_perturb"] is not None and data_pid is None:
+    if outputs["y_perturb"] is not None:
         counts = torch.bincount(y, minlength=outputs["y_pred"].shape[-1]).float()
         class_weights = 1.0 / (counts + 1e-6)
         weights = class_weights[y]

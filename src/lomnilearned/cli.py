@@ -61,9 +61,6 @@ def train(
     num_classes: int = typer.Option(
         2, help="Number of classes in the classification task"
     ),
-    num_gen_classes: int = typer.Option(
-        1, help="Number of classes in the particle classification task"
-    ),
     mode: str = typer.Option(
         "classifier", help="Task to run: classifier, generator, pretrain"
     ),
@@ -120,7 +117,6 @@ def train(
         use_clip,
         use_event_loss,
         num_classes,
-        num_gen_classes,
         mode,
         batch,
         iterations,
@@ -238,9 +234,6 @@ def evaluate(
     num_classes: int = typer.Option(
         2, help="Number of classes in the classification task"
     ),
-    num_gen_classes: int = typer.Option(
-        1, help="Number of classes in the particle segmentation task"
-    ),
     mode: str = typer.Option(
         "classifier", help="Task to run: classifier, generator, pretrain"
     ),
@@ -272,7 +265,6 @@ def evaluate(
         num_add,
         use_event_loss,
         num_classes,
-        num_gen_classes,
         mode,
         batch,
         num_workers,
