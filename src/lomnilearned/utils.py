@@ -8,29 +8,35 @@ import requests
 
 
 def get_model_parameters(model_size):
+    # L-GATr sizes; "small" follows the reference tagging config
+    # (hidden_mv=16, hidden_s=32, 8 heads). Heads stay at 8: lgatr sizes its
+    # per-head multivector channels as hidden_mv // num_heads
     model_dict = {}
     if model_size == "small":
         model_dict["num_transformers"] = 8
         model_dict["num_transformers_head"] = 2
         model_dict["num_tokens"] = 4
         model_dict["num_heads"] = 8
-        model_dict["base_dim"] = 128
+        model_dict["hidden_mv_channels"] = 16
+        model_dict["hidden_s_channels"] = 32
         model_dict["mlp_ratio"] = 2
 
     elif model_size == "medium":
         model_dict["num_transformers"] = 12
         model_dict["num_transformers_head"] = 2
         model_dict["num_tokens"] = 4
-        model_dict["num_heads"] = 16
-        model_dict["base_dim"] = 512
+        model_dict["num_heads"] = 8
+        model_dict["hidden_mv_channels"] = 32
+        model_dict["hidden_s_channels"] = 64
         model_dict["mlp_ratio"] = 2
 
     elif model_size == "large":
-        model_dict["num_transformers"] = 28
+        model_dict["num_transformers"] = 20
         model_dict["num_transformers_head"] = 4
         model_dict["num_tokens"] = 4
-        model_dict["num_heads"] = 32
-        model_dict["base_dim"] = 1024
+        model_dict["num_heads"] = 8
+        model_dict["hidden_mv_channels"] = 64
+        model_dict["hidden_s_channels"] = 128
         model_dict["mlp_ratio"] = 2
     else:
         raise ValueError(f"Invalid model size: {model_size}")
@@ -175,10 +181,6 @@ def save_checkpoint(
 
 
 def filter_partial_model(state, model_state, is_main_node=False):
-    # Fine-tune filter: drop the task readout layers (keys starting with
-    # "out.", e.g. the classifier logits) and any shape-mismatched entries.
-    # Must not use a substring match: lgatr modules are full of "linear_out."
-    # keys that have to survive.
     filtered_state = {}
     for k, v in state.items():
         if k.startswith("out."):
@@ -309,8 +311,7 @@ def shadow_copy(model):
 
 
 def get_param_groups(model, wd, lr, lr_factor=1.0, fine_tune=False):
-    no_decay, decay = [], []
-    new_layer_no_decay, new_layer_decay = [], []
+    base, new_layer = [], []
 
     for name, param in model.named_parameters():
         if not param.requires_grad:
@@ -319,39 +320,17 @@ def get_param_groups(model, wd, lr, lr_factor=1.0, fine_tune=False):
             (
                 "classifier.out",
                 "generator",
-                "body.cond",
-                "body.add_embed",
-                "body.embed",
-                # "body.token",
             )
         )
+        (new_layer if is_new_layer else base).append(param)
 
-        if any(keyword in name for keyword in model.no_weight_decay()):
-            if is_new_layer:
-                new_layer_no_decay.append(param)
-            else:
-                no_decay.append(param)
-        else:
-            if is_new_layer:
-                new_layer_decay.append(param)
-            else:
-                decay.append(param)
-    # Base learning rate groups
-    param_groups = [
-        {"params": decay, "weight_decay": wd, "lr": lr},
-        {"params": no_decay, "weight_decay": 0.0, "lr": lr},
-    ]
+    param_groups = [{"params": base, "weight_decay": wd, "lr": lr}]
 
     # Adjust learning rate for new layer if fine-tuning
     new_layer_lr = lr * lr_factor if fine_tune else lr
-
-    if new_layer_decay:
+    if new_layer:
         param_groups.append(
-            {"params": new_layer_decay, "weight_decay": wd, "lr": new_layer_lr}
-        )
-    if new_layer_no_decay:
-        param_groups.append(
-            {"params": new_layer_no_decay, "weight_decay": 0.0, "lr": new_layer_lr}
+            {"params": new_layer, "weight_decay": wd, "lr": new_layer_lr}
         )
 
     return param_groups

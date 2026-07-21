@@ -23,7 +23,7 @@ def make_body(**kwargs):
     torch.manual_seed(0)
     return LGATrBody(
         input_dim=4,
-        base_dim=16,
+        hidden_s_channels=16,
         num_transformers=1,
         num_heads=2,
         num_tokens=2,
@@ -37,7 +37,7 @@ def test_body_output_is_dense_and_ordered():
     mv, s, mask, roles = body(collider_to_fourmomenta(make_batch()))
     n_items = roles["tokens"] + roles["spurions"] + roles["particles"]
     assert roles == {"tokens": 2, "spurions": body.num_add, "particles": 10}
-    assert mv.shape == (3, n_items, 1, 16)
+    assert mv.shape == (3, n_items, 16, 16)  # hidden_mv_channels kept at the interface
     assert s.shape == (3, n_items, 16)
     assert torch.isfinite(mv).all() and torch.isfinite(s).all()
     # padded particles are re-zeroed in both streams, tokens/spurions are live
@@ -73,7 +73,7 @@ def test_classifier_forward():
         input_dim=4,
         mode="classifier",
         num_classes=5,
-        base_dim=16,
+        hidden_s_channels=16,
         num_transformers=1,
         num_transformers_head=1,
         num_tokens=2,
@@ -92,7 +92,7 @@ def test_classifier_logits_unchanged_by_extra_padding():
         input_dim=4,
         mode="classifier",
         num_classes=3,
-        base_dim=16,
+        hidden_s_channels=16,
         num_transformers=1,
         num_transformers_head=1,
         num_tokens=2,
@@ -117,7 +117,7 @@ def test_pretrain_mode_runs_both_heads():
         conditional=True,
         cond_dim=3,
         num_classes=4,
-        base_dim=16,
+        hidden_s_channels=16,
         num_transformers=1,
         num_transformers_head=1,
         num_tokens=2,
@@ -139,7 +139,7 @@ def test_classifier_logits_invariant_under_rotations():
         input_dim=4,
         mode="classifier",
         num_classes=2,
-        base_dim=16,
+        hidden_s_channels=16,
         num_transformers=1,
         num_transformers_head=1,
         num_tokens=2,

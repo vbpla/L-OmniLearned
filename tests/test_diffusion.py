@@ -28,7 +28,7 @@ def make_tiny_model(mode="generator"):
         cond_dim=3,
         mode=mode,
         num_classes=2,
-        base_dim=16,
+        hidden_s_channels=16,
         num_transformers=1,
         num_transformers_head=1,
         num_tokens=2,
@@ -93,7 +93,7 @@ def test_generator_rejects_non_kinematic_input_width():
     model = LOmniLearned(
         input_dim=7,
         mode="generator",
-        base_dim=16,
+        hidden_s_channels=16,
         num_transformers=1,
         num_transformers_head=1,
         num_tokens=2,

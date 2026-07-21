@@ -47,7 +47,7 @@ def make_body(spurion_scale):
     return (
         LGATrBody(
             input_dim=4,
-            base_dim=16,
+            hidden_s_channels=16,
             num_transformers=1,
             num_heads=2,
             num_tokens=2,
@@ -66,7 +66,7 @@ def make_classifier(spurion_scale):
             input_dim=4,
             mode="classifier",
             num_classes=3,
-            base_dim=16,
+            hidden_s_channels=16,
             num_transformers=1,
             num_transformers_head=1,
             num_tokens=2,
@@ -134,7 +134,7 @@ def test_generator_scalar_velocities_invariant_under_boosts():
             conditional=True,
             cond_dim=3,
             num_classes=2,
-            base_dim=16,
+            hidden_s_channels=16,
             num_transformers=1,
             num_transformers_head=1,
             num_tokens=2,
