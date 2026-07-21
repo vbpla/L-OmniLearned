@@ -137,3 +137,10 @@ def test_scalar_group_dropout_is_per_event_and_per_group():
     kept0 = out[0].flatten(1).sum(-1) > 0
     kept1 = out[1].flatten(1).sum(-1) > 0
     assert torch.any(kept0 != kept1)
+
+
+def test_momentum_scale_parameter():
+    x = make_batch()
+    mv, _, _, roles = embed_jets(x, num_tokens=1, momentum_scale=1.0)
+    start = roles["tokens"] + roles["spurions"]
+    torch.testing.assert_close(mv[:, start:, 0, 1:5], x)

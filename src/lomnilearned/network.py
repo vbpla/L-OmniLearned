@@ -19,7 +19,12 @@ from lomnilearned.coords import (
     velocity_fourmomenta_to_collider,
 )
 from lomnilearned.diffusion import MPFourier, perturb
-from lomnilearned.embedding import ScalarGroupDropout, broadcast_global, embed_jets
+from lomnilearned.embedding import (
+    MOMENTUM_SCALE,
+    ScalarGroupDropout,
+    broadcast_global,
+    embed_jets,
+)
 
 
 def attn_mask_kwargs(mask):
@@ -52,7 +57,11 @@ class LOmniLearned(nn.Module):
         mlp_drop=0.0,
         feature_drop=0.0,
         time_embed_dim=8,
+        beam_spurion="xyplane",
+        add_time_spurion=True,
+        beam_mirror=True,
         spurion_scale=1.0,
+        momentum_scale=MOMENTUM_SCALE,
     ):
         super().__init__()
         self.mode = mode
@@ -80,7 +89,11 @@ class LOmniLearned(nn.Module):
             add_dim=add_dim,
             use_time=self.mode in ["generator", "pretrain"],
             time_embed_dim=time_embed_dim,
+            beam_spurion=beam_spurion,
+            add_time_spurion=add_time_spurion,
+            beam_mirror=beam_mirror,
             spurion_scale=spurion_scale,
+            momentum_scale=momentum_scale,
         )
 
         self.num_add = self.body.num_add
@@ -298,7 +311,11 @@ class LGATrBody(nn.Module):
         add_dim=4,
         use_time=False,
         time_embed_dim=8,
+        beam_spurion="xyplane",
+        add_time_spurion=True,
+        beam_mirror=True,
         spurion_scale=1.0,
+        momentum_scale=MOMENTUM_SCALE,
     ):
         super().__init__()
         self.input_dim = input_dim
@@ -308,8 +325,16 @@ class LGATrBody(nn.Module):
         self.pid_dim = pid_dim
         self.add_info = add_info
         self.num_tokens = num_tokens
+        self.beam_spurion = None if beam_spurion == "none" else beam_spurion
+        self.add_time_spurion = add_time_spurion
+        self.beam_mirror = beam_mirror
         self.spurion_scale = spurion_scale
-        self.num_add = get_num_spurions()
+        self.momentum_scale = momentum_scale
+        self.num_add = get_num_spurions(
+            beam_spurion=self.beam_spurion,
+            add_time_spurion=add_time_spurion,
+            beam_mirror=beam_mirror,
+        )
 
         self.feature_dropout = ScalarGroupDropout(feature_drop)
         if self.use_time:
@@ -353,7 +378,11 @@ class LGATrBody(nn.Module):
             cond=cond if self.conditional else None,
             time_embed=time_embed,
             num_tokens=self.num_tokens,
+            beam_spurion=self.beam_spurion,
+            add_time_spurion=self.add_time_spurion,
+            beam_mirror=self.beam_mirror,
             spurion_scale=self.spurion_scale,
+            momentum_scale=self.momentum_scale,
             feature_dropout=self.feature_dropout,
         )
         mv_out, s_out = self.net(mv, scalars=s, **attn_mask_kwargs(mask))

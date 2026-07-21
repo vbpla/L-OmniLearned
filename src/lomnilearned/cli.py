@@ -50,6 +50,14 @@ def train(
     mode: str = typer.Option(
         "classifier", help="Task to run: classifier, generator, pretrain"
     ),
+    time_embed_dim: int = typer.Option(8, help="Fourier time-embedding width (generator/pretrain)"),
+    beam_spurion: str = typer.Option(
+        "xyplane", help="Beam spurion type: xyplane, lightlike, spacelike, timelike, or none"
+    ),
+    add_time_spurion: bool = typer.Option(True, help="Include the time-direction spurion"),
+    beam_mirror: bool = typer.Option(True, help="Include the mirrored (-z) beam spurion"),
+    spurion_scale: float = typer.Option(1.0, help="Scale of the symmetry-breaking spurions"),
+    momentum_scale: float = typer.Option(20.0, help="Fourmomentum rescale before embedding"),
     # Training options
     batch: int = typer.Option(64, help="Batch size"),
     iterations: int = typer.Option(-1, help="Number of iterations per pass"),
@@ -112,7 +120,13 @@ def train(
         mlp_drop,
         feature_drop,
         num_workers,
-        clip_inputs=clip_inputs,
+        clip_inputs,
+        time_embed_dim,
+        beam_spurion,
+        add_time_spurion,
+        beam_mirror,
+        spurion_scale,
+        momentum_scale,
     )
 
 
@@ -151,6 +165,14 @@ def evaluate(
     mode: str = typer.Option(
         "classifier", help="Task to run: classifier, generator, pretrain"
     ),
+    time_embed_dim: int = typer.Option(8, help="Fourier time-embedding width (generator/pretrain)"),
+    beam_spurion: str = typer.Option(
+        "xyplane", help="Beam spurion type: xyplane, lightlike, spacelike, timelike, or none"
+    ),
+    add_time_spurion: bool = typer.Option(True, help="Include the time-direction spurion"),
+    beam_mirror: bool = typer.Option(True, help="Include the mirrored (-z) beam spurion"),
+    spurion_scale: float = typer.Option(1.0, help="Scale of the symmetry-breaking spurions"),
+    momentum_scale: float = typer.Option(20.0, help="Fourmomentum rescale before embedding"),
     # Training options
     batch: int = typer.Option(128, help="Batch size"),
     clip_inputs: bool = typer.Option(
@@ -177,7 +199,13 @@ def evaluate(
         mode,
         batch,
         num_workers,
-        clip_inputs=clip_inputs,
+        clip_inputs,
+        time_embed_dim,
+        beam_spurion,
+        add_time_spurion,
+        beam_mirror,
+        spurion_scale,
+        momentum_scale,
     )
 
 

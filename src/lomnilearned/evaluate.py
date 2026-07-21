@@ -139,6 +139,12 @@ def run(
     batch: int = 64,
     num_workers: int = 16,
     clip_inputs: bool = False,
+    time_embed_dim: int = 8,
+    beam_spurion: str = "xyplane",
+    add_time_spurion: bool = True,
+    beam_mirror: bool = True,
+    spurion_scale: float = 1.0,
+    momentum_scale: float = 20.0,
 ):
     local_rank, rank, size = ddp_setup()
 
@@ -154,6 +160,12 @@ def run(
         add_dim=num_add,
         mode=mode,
         num_classes=num_classes,
+        time_embed_dim=time_embed_dim,
+        beam_spurion=beam_spurion,
+        add_time_spurion=add_time_spurion,
+        beam_mirror=beam_mirror,
+        spurion_scale=spurion_scale,
+        momentum_scale=momentum_scale,
         **model_params,
     )
 

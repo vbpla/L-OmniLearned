@@ -99,6 +99,7 @@ def embed_jets(
     add_time_spurion=True,
     beam_mirror=True,
     spurion_scale=1.0,
+    momentum_scale=MOMENTUM_SCALE,
     feature_dropout=None,
 ):
     """
@@ -120,7 +121,7 @@ def embed_jets(
     elif mask.dim() == fourmomenta.dim() - 1:
         mask = mask.unsqueeze(-1)
 
-    mv = embed_vector(fourmomenta / MOMENTUM_SCALE).unsqueeze(-2)
+    mv = embed_vector(fourmomenta / momentum_scale).unsqueeze(-2)
 
     groups = []
     if pid is not None:

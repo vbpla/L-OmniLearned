@@ -158,3 +158,19 @@ def test_classifier_logits_invariant_under_rotations():
     torch.testing.assert_close(
         model(x, y)["y_pred"], model(x_rot, y)["y_pred"], atol=1e-4, rtol=1e-4
     )
+
+def test_spurion_geometry_threads_through_the_body():
+    torch.manual_seed(0)
+    body = LGATrBody(
+        input_dim=4,
+        hidden_s_channels=16,
+        num_transformers=1,
+        num_heads=2,
+        num_tokens=2,
+        mlp_drop=0.0,
+        beam_spurion="lightlike",
+    ).eval()
+    _, _, _, roles = body(collider_to_fourmomenta(make_batch()))
+    # two lightlike beams + time reference
+    assert body.num_add == 3
+    assert roles["spurions"] == 3
