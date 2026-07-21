@@ -328,7 +328,6 @@ def run(
     lr_factor: float = 10.0,
     wd: float = 0.3,
     nevts: int = -1,
-    attn_drop: float = 0.1,
     mlp_drop: float = 0.1,
     feature_drop: float = 0.0,
     num_workers: int = 16,
@@ -349,7 +348,6 @@ def run(
         mode=mode,
         num_classes=num_classes,
         mlp_drop=mlp_drop,
-        attn_drop=attn_drop,
         feature_drop=feature_drop,
         **model_params,
     )

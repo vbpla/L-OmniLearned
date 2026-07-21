@@ -71,7 +71,6 @@ def train(
     wd: float = typer.Option(0.0, help="Weight decay"),
     nevts: int = typer.Option(-1, help="Maximum number of events to use"),
     # Model
-    attn_drop: float = typer.Option(0.0, help="Dropout for attention layers"),
     mlp_drop: float = typer.Option(0.0, help="Dropout for mlp layers"),
     feature_drop: float = typer.Option(0.0, help="Dropout for input features"),
     num_workers: int = typer.Option(16, help="Number of workers for data loading"),
@@ -110,7 +109,6 @@ def train(
         lr_factor,
         wd,
         nevts,
-        attn_drop,
         mlp_drop,
         feature_drop,
         num_workers,
