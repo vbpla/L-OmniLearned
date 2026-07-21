@@ -21,20 +21,20 @@ def make_kinematics(batch=3, npart=17, seed=0):
         dim=-1,
     )
     x[:, -5:, :] = 0.0
-    return x
+    return x, x[..., 2:3] != 0
 
 
 def test_known_values():
     # eta=0, phi=0, log pT=0, log E=1 -> (E=e, px=1, py=0, pz=0)
     x = torch.tensor([[[0.0, 0.0, 0.0, 1.0]]])
-    # log pT = 0 collides with the padding convention, so pass the mask explicitly
-    p4 = collider_to_fourmomenta(x, mask=torch.ones(1, 1, dtype=torch.bool))
+    ones = torch.ones(1, 1, dtype=torch.bool)
+    p4 = collider_to_fourmomenta(x, ones)
     expected = torch.tensor([[[torch.e, 1.0, 0.0, 0.0]]])
     torch.testing.assert_close(p4, expected)
 
     # phi=pi/2 puts all pT into py; eta=1 gives pz = pT sinh(1)
     x = torch.tensor([[[1.0, torch.pi / 2, 1.0, 2.0]]])
-    p4 = collider_to_fourmomenta(x)
+    p4 = collider_to_fourmomenta(x, ones)
     pt = torch.exp(torch.tensor(1.0))
     torch.testing.assert_close(p4[0, 0, 0], torch.exp(torch.tensor(2.0)))
     torch.testing.assert_close(p4[0, 0, 1], torch.zeros(()), atol=1e-6, rtol=0)
@@ -43,9 +43,9 @@ def test_known_values():
 
 
 def test_kinematic_invariants():
-    x = make_kinematics()
-    valid = x[..., 2] != 0
-    p4 = collider_to_fourmomenta(x)
+    x, mask = make_kinematics()
+    valid = mask[..., 0]
+    p4 = collider_to_fourmomenta(x, mask)
     energy, px, py, pz = p4.unbind(-1)
 
     pt = torch.exp(x[..., 2])
@@ -55,89 +55,94 @@ def test_kinematic_invariants():
     torch.testing.assert_close(energy[valid], torch.exp(x[..., 3][valid]))
     # |p| = pT cosh(eta)
     p_mag = torch.linalg.vector_norm(p4[..., 1:], dim=-1)
-    torch.testing.assert_close(
-        p_mag[valid], (pt * torch.cosh(x[..., 0]))[valid]
-    )
+    torch.testing.assert_close(p_mag[valid], (pt * torch.cosh(x[..., 0]))[valid])
 
 
 def test_padded_slots_stay_zero():
-    x = make_kinematics()
-    p4 = collider_to_fourmomenta(x)
+    x, mask = make_kinematics()
+    p4 = collider_to_fourmomenta(x, mask)
     assert torch.all(p4[:, -5:, :] == 0)
-    # derived mask must match the boundary convention
     assert torch.equal((p4[..., 0] != 0), (x[..., 2] != 0))
 
 
-def test_explicit_mask_overrides_derivation():
-    x = make_kinematics()
+def test_mask_controls_validity():
+    x, _ = make_kinematics()
     mask = torch.zeros(x.shape[:-1], dtype=torch.bool)
     mask[:, 0] = True
-    p4 = collider_to_fourmomenta(x, mask=mask)
+    p4 = collider_to_fourmomenta(x, mask)
     assert torch.all(p4[:, 1:, :] == 0)
     assert torch.all(p4[:, 0, 0] != 0)
     # (..., 1)-shaped mask accepted too
-    torch.testing.assert_close(collider_to_fourmomenta(x, mask=mask.unsqueeze(-1)), p4)
+    torch.testing.assert_close(collider_to_fourmomenta(x, mask.unsqueeze(-1)), p4)
 
 
 def test_shapes_and_dtype():
-    x = make_kinematics()
-    p4 = collider_to_fourmomenta(x)
+    x, mask = make_kinematics()
+    p4 = collider_to_fourmomenta(x, mask)
     assert p4.shape == x.shape and p4.dtype == x.dtype
     # works without a batch dim
-    torch.testing.assert_close(collider_to_fourmomenta(x[0]), p4[0])
+    torch.testing.assert_close(collider_to_fourmomenta(x[0], mask[0]), p4[0])
 
 
 def test_rejects_wrong_feature_count():
+    mask = torch.ones(2, 5, 1, dtype=torch.bool)
     with pytest.raises(ValueError, match="4 kinematic features"):
-        collider_to_fourmomenta(torch.zeros(2, 5, 6))
+        collider_to_fourmomenta(torch.zeros(2, 5, 6), mask)
     with pytest.raises(ValueError, match="4 momentum components"):
-        fourmomenta_to_collider(torch.zeros(2, 5, 6))
+        fourmomenta_to_collider(torch.zeros(2, 5, 6), mask)
 
 
 def test_round_trip_collider():
-    x = make_kinematics()
-    x_back = fourmomenta_to_collider(collider_to_fourmomenta(x))
+    x, mask = make_kinematics()
+    x_back = fourmomenta_to_collider(collider_to_fourmomenta(x, mask), mask)
     torch.testing.assert_close(x_back, x, atol=1e-5, rtol=1e-5)
 
 
 def test_round_trip_fourmomenta():
-    x = make_kinematics()
-    p4 = collider_to_fourmomenta(x)
+    x, mask = make_kinematics()
+    p4 = collider_to_fourmomenta(x, mask)
     torch.testing.assert_close(
-        collider_to_fourmomenta(fourmomenta_to_collider(p4)), p4, atol=1e-5, rtol=1e-5
+        collider_to_fourmomenta(fourmomenta_to_collider(p4, mask), mask),
+        p4,
+        atol=1e-5,
+        rtol=1e-5,
     )
 
 
 def test_inverse_known_values():
     # (E=e, px=1, py=0, pz=0) -> eta=0, phi=0, log pT=0, log E=1
     p4 = torch.tensor([[[torch.e, 1.0, 0.0, 0.0]]])
-    x = fourmomenta_to_collider(p4)
+    x = fourmomenta_to_collider(p4, torch.ones(1, 1, dtype=torch.bool))
     torch.testing.assert_close(x, torch.tensor([[[0.0, 0.0, 0.0, 1.0]]]))
 
 
 def test_inverse_padded_and_unphysical_are_finite():
-    p4 = collider_to_fourmomenta(make_kinematics())
+    x, mask = make_kinematics()
+    p4 = collider_to_fourmomenta(x, mask)
     # unphysical outputs a generator network could produce
     p4[:, 0, 0] = -1.0  # negative energy on a valid slot
-    x = fourmomenta_to_collider(p4, mask=p4[..., 2:3] == p4[..., 2:3])  # all valid
-    assert torch.isfinite(x).all()
-    # padded slots (derived mask) stay exactly zero, no nan leakage
-    x = fourmomenta_to_collider(p4)
-    assert torch.isfinite(x).all()
-    assert torch.all(x[:, -5:, :] == 0)
+    all_valid = torch.ones(p4.shape[:-1], dtype=torch.bool)
+    out = fourmomenta_to_collider(p4, all_valid)
+    assert torch.isfinite(out).all()
+    out = fourmomenta_to_collider(p4, mask)
+    assert torch.isfinite(out).all()
+    assert torch.all(out[:, -5:, :] == 0)
 
 
 def test_velocity_jacobian_matches_finite_differences():
-    x = make_kinematics()
-    p4 = collider_to_fourmomenta(x).double()
-    valid = p4[..., 0] != 0
-    v = torch.randn(p4.shape, dtype=torch.float64, generator=torch.Generator().manual_seed(1))
+    x, mask = make_kinematics()
+    p4 = collider_to_fourmomenta(x, mask).double()
+    valid = mask[..., 0]
+    v = torch.randn(
+        p4.shape, dtype=torch.float64, generator=torch.Generator().manual_seed(1)
+    )
     v = v * valid.unsqueeze(-1)
 
-    analytic = velocity_fourmomenta_to_collider(v, p4)
+    analytic = velocity_fourmomenta_to_collider(v, p4, mask)
     h = 1e-6
     numeric = (
-        fourmomenta_to_collider(p4 + h * v) - fourmomenta_to_collider(p4 - h * v)
+        fourmomenta_to_collider(p4 + h * v, mask)
+        - fourmomenta_to_collider(p4 - h * v, mask)
     ) / (2 * h)
 
     # avoid the phi branch cut, where the finite difference wraps by 2 pi
@@ -146,10 +151,11 @@ def test_velocity_jacobian_matches_finite_differences():
     assert torch.all(analytic[~valid] == 0)
 
 
-def test_inverse_explicit_mask():
-    p4 = collider_to_fourmomenta(make_kinematics())
+def test_inverse_mask_controls_validity():
+    x, full_mask = make_kinematics()
+    p4 = collider_to_fourmomenta(x, full_mask)
     mask = torch.zeros(p4.shape[:-1], dtype=torch.bool)
     mask[:, 0] = True
-    x = fourmomenta_to_collider(p4, mask=mask)
-    assert torch.all(x[:, 1:, :] == 0)
-    torch.testing.assert_close(fourmomenta_to_collider(p4, mask=mask.unsqueeze(-1)), x)
+    out = fourmomenta_to_collider(p4, mask)
+    assert torch.all(out[:, 1:, :] == 0)
+    torch.testing.assert_close(fourmomenta_to_collider(p4, mask.unsqueeze(-1)), out)

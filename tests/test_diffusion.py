@@ -38,7 +38,7 @@ def make_tiny_model(mode="generator"):
 
 def test_perturb_t0_is_data_in_collider_space():
     x = make_batch()
-    z, v, v_weight = perturb(x, torch.zeros(x.shape[0]))
+    z, v, v_weight = perturb(x, torch.zeros(x.shape[0]), x[..., 2:3] != 0)
     # t=0: alpha=1, sigma=0 -> z is the data itself; trajectories are straight
     # in collider space, so no coordinate transform is applied
     torch.testing.assert_close(z, x)
@@ -51,7 +51,7 @@ def test_perturb_t0_is_data_in_collider_space():
 
 def test_perturb_padded_slots_stay_zero():
     x = make_batch()
-    z, v, _ = perturb(x, torch.rand(x.shape[0]))
+    z, v, _ = perturb(x, torch.rand(x.shape[0]), x[..., 2:3] != 0)
     assert torch.all(z[:, -4:, :] == 0)
     assert torch.all(v[:, -4:, :] == 0)
     assert torch.isfinite(z).all() and torch.isfinite(v).all()

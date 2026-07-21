@@ -24,7 +24,7 @@ def make_batch(batch=3, npart=10, seed=0):
         dim=-1,
     )
     x[:, -3:, :] = 0.0
-    return collider_to_fourmomenta(x)
+    return collider_to_fourmomenta(x, x[..., 2:3] != 0)
 
 
 def test_embed_jets_shapes_and_roles():
@@ -36,7 +36,13 @@ def test_embed_jets_shapes_and_roles():
     time_embed = torch.rand(x.shape[0], 5)
 
     mv, s, mask, roles = embed_jets(
-        x, pid=pid, pid_dim=9, add_info=add_info, cond=cond, time_embed=time_embed
+        x,
+        x[..., 0:1] != 0,
+        pid=pid,
+        pid_dim=9,
+        add_info=add_info,
+        cond=cond,
+        time_embed=time_embed,
     )
     n_items = roles["tokens"] + roles["spurions"] + roles["particles"]
     assert roles == {"tokens": 4, "spurions": 2, "particles": 10}
@@ -48,7 +54,7 @@ def test_embed_jets_shapes_and_roles():
 
 def test_particles_carry_scaled_fourmomenta():
     x = make_batch()
-    mv, _, _, roles = embed_jets(x, num_tokens=2)
+    mv, _, _, roles = embed_jets(x, x[..., 0:1] != 0, num_tokens=2)
     particles = mv[:, roles["tokens"] + roles["spurions"] :]
     torch.testing.assert_close(particles[..., 0, 1:5], x / MOMENTUM_SCALE)
     # only the vector grade is populated for particles
@@ -59,7 +65,7 @@ def test_particles_carry_scaled_fourmomenta():
 def test_padded_particles_stay_zero_and_masked():
     x = make_batch()
     cond = torch.rand(x.shape[0], 3)
-    mv, s, mask, roles = embed_jets(x, cond=cond)
+    mv, s, mask, roles = embed_jets(x, x[..., 0:1] != 0, cond=cond)
     start = roles["tokens"] + roles["spurions"]
     assert torch.all(mv[:, start:][:, -3:] == 0)
     # broadcast globals must not leak into padded slots
@@ -71,7 +77,7 @@ def test_padded_particles_stay_zero_and_masked():
 
 def test_spurions_are_unscaled_references():
     x = make_batch()
-    mv, s, _, roles = embed_jets(x, spurion_scale=2.0)
+    mv, s, _, roles = embed_jets(x, x[..., 0:1] != 0, spurion_scale=2.0)
     spurions = mv[:, roles["tokens"] : roles["tokens"] + roles["spurions"]]
     # xyplane bivector (component 8) and time vector (component 1), times scale
     assert torch.all(spurions[:, 0, 0, 8] == 2.0)
@@ -82,7 +88,7 @@ def test_spurions_are_unscaled_references():
 
 def test_global_tokens_have_zero_mv_and_one_hot_ids():
     x = make_batch()
-    mv, s, _, roles = embed_jets(x, num_tokens=3)
+    mv, s, _, roles = embed_jets(x, x[..., 0:1] != 0, num_tokens=3)
     assert torch.all(mv[:, : roles["tokens"]] == 0)
     ids = s[:, : roles["tokens"], -3:]
     torch.testing.assert_close(
@@ -141,6 +147,6 @@ def test_scalar_group_dropout_is_per_event_and_per_group():
 
 def test_momentum_scale_parameter():
     x = make_batch()
-    mv, _, _, roles = embed_jets(x, num_tokens=1, momentum_scale=1.0)
+    mv, _, _, roles = embed_jets(x, x[..., 0:1] != 0, num_tokens=1, momentum_scale=1.0)
     start = roles["tokens"] + roles["spurions"]
     torch.testing.assert_close(mv[:, start:, 0, 1:5], x)

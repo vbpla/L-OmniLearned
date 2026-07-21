@@ -146,18 +146,24 @@ class LOmniLearned(nn.Module):
         y_pred, z_pred, v, v_weight = None, None, None, None
 
         time = torch.rand(size=(x.shape[0],)).to(x.device)
+        mask = x[:, :, 2:3] != 0
 
         if self.mode in ["generator", "pretrain"]:
-            z, v, v_weight = perturb(x, time)
-            z4 = collider_to_fourmomenta(z)
-            mv, s, mask, roles = self.body(z4, cond, pid, add_info, time)
-            z_pred = self.generator(mv, s, mask, roles, y, z4)
+            z, v, v_weight = perturb(x, time, mask)
+            z4 = collider_to_fourmomenta(z, mask)
+            mv, s, item_mask, roles = self.body(z4, mask, cond, pid, add_info, time)
+            z_pred = self.generator(mv, s, item_mask, roles, y, z4)
 
         if self.mode in ["classifier", "pretrain"]:
-            mv, s, mask, roles = self.body(
-                collider_to_fourmomenta(x), cond, pid, add_info, torch.zeros_like(time)
+            mv, s, item_mask, roles = self.body(
+                collider_to_fourmomenta(x, mask),
+                mask,
+                cond,
+                pid,
+                add_info,
+                torch.zeros_like(time),
             )
-            y_pred = self.classifier(mv, s, mask, roles)
+            y_pred = self.classifier(mv, s, item_mask, roles)
 
         return {
             "y_pred": y_pred,
@@ -365,13 +371,14 @@ class LGATrBody(nn.Module):
             dropout_prob=mlp_drop if mlp_drop > 0 else None,
         )
 
-    def forward(self, x, cond=None, pid=None, add_info=None, time=None):
+    def forward(self, x, mask, cond=None, pid=None, add_info=None, time=None):
         # x arrives as 4-momenta (E, px, py, pz); see embed_jets
         time_embed = (
             self.MPFourier(time) if self.use_time and time is not None else None
         )
         mv, s, mask, roles = embed_jets(
             x,
+            mask,
             pid=pid if self.pid else None,
             pid_dim=self.pid_dim,
             add_info=add_info if self.add_info else None,

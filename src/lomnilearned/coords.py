@@ -32,23 +32,20 @@ def get_eta(fourmomenta):
     return eta
 
 
-def _validity_mask(x, mask, column):
-    # padded slots are all-zero rows; a particle is real iff `column` != 0
-    if mask is None:
-        mask = x[..., column : column + 1] != 0
-    elif mask.dim() == x.dim() - 1:
+def _validity_mask(x, mask):
+    if mask.dim() == x.dim() - 1:
         mask = mask.unsqueeze(-1)
     return mask
 
 
-def collider_to_fourmomenta(x, mask=None):
+def collider_to_fourmomenta(x, mask):
     # (eta, phi, log pT, log E) -> (E, px, py, pz), lgatr's embed_vector order.
-    # Padded slots are re-zeroed (exp(0) = 1); mask defaults to log pT != 0.
+    # Padded slots must be re-zeroed by the mask (exp(0) = 1).
     if x.shape[-1] != 4:
         raise ValueError(
             f"Expected 4 kinematic features (eta, phi, log pT, log E), got {x.shape[-1]}"
         )
-    mask = _validity_mask(x, mask, column=2)
+    mask = _validity_mask(x, mask)
 
     eta, phi, log_pt, log_energy = unpack_last(x)
     pt = torch.exp(log_pt.clamp(max=CUTOFF))
@@ -62,15 +59,15 @@ def collider_to_fourmomenta(x, mask=None):
     return fourmomenta
 
 
-def fourmomenta_to_collider(fourmomenta, mask=None):
+def fourmomenta_to_collider(fourmomenta, mask):
     # (E, px, py, pz) -> (eta, phi, log pT, log E), phi in (-pi, pi];
-    # inverse of collider_to_fourmomenta; mask defaults to E != 0.
-    # Unphysical entries (E <= 0, pT = 0) give large-negative logs, not nan/inf.
+    # inverse of collider_to_fourmomenta. Unphysical entries (E <= 0, pT = 0)
+    # give large-negative logs, not nan/inf.
     if fourmomenta.shape[-1] != 4:
         raise ValueError(
             f"Expected 4 momentum components (E, px, py, pz), got {fourmomenta.shape[-1]}"
         )
-    mask = _validity_mask(fourmomenta, mask, column=0)
+    mask = _validity_mask(fourmomenta, mask)
 
     eta = get_eta(fourmomenta)
     phi = get_phi(fourmomenta)
@@ -87,10 +84,10 @@ def fourmomenta_to_collider(fourmomenta, mask=None):
 SCALAR_DIMS = [2, 3]
 
 
-def velocity_fourmomenta_to_collider(v, fourmomenta, mask=None):
+def velocity_fourmomenta_to_collider(v, fourmomenta, mask):
     # jacobian of fourmomenta_to_collider applied to a fourmomenta velocity:
     # v_x = (dx/dp) v_p for x = (eta, phi, log pT, log E)
-    mask = _validity_mask(fourmomenta, mask, column=0)
+    mask = _validity_mask(fourmomenta, mask)
 
     energy, px, py, pz = unpack_last(fourmomenta)
     v_energy, v_px, v_py, v_pz = unpack_last(v)

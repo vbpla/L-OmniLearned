@@ -19,6 +19,10 @@ def make_batch(batch=3, npart=10, seed=0):
     return x
 
 
+def to_p4(x):
+    return collider_to_fourmomenta(x, x[..., 2:3] != 0)
+
+
 def make_body(**kwargs):
     torch.manual_seed(0)
     return LGATrBody(
@@ -34,7 +38,8 @@ def make_body(**kwargs):
 
 def test_body_output_is_dense_and_ordered():
     body = make_body()
-    mv, s, mask, roles = body(collider_to_fourmomenta(make_batch()))
+    p4 = to_p4(make_batch())
+    mv, s, mask, roles = body(p4, p4[..., 0:1] != 0)
     n_items = roles["tokens"] + roles["spurions"] + roles["particles"]
     assert roles == {"tokens": 2, "spurions": body.num_add, "particles": 10}
     assert mv.shape == (3, n_items, 16, 16)  # hidden_mv_channels kept at the interface
@@ -60,8 +65,8 @@ def test_body_invariant_under_beam_axis_rotations():
     # the scalar stream is Lorentz-invariant, and both spurions (xy-plane
     # bivector, time vector) respect rotations about the beam axis
     torch.testing.assert_close(
-        body(collider_to_fourmomenta(x))[1],
-        body(collider_to_fourmomenta(x_rot))[1],
+        body(to_p4(x), x[..., 2:3] != 0)[1],
+        body(to_p4(x_rot), x[..., 2:3] != 0)[1],
         atol=1e-4,
         rtol=1e-4,
     )
@@ -170,7 +175,8 @@ def test_spurion_geometry_threads_through_the_body():
         mlp_drop=0.0,
         beam_spurion="lightlike",
     ).eval()
-    _, _, _, roles = body(collider_to_fourmomenta(make_batch()))
+    p4 = to_p4(make_batch())
+    _, _, _, roles = body(p4, p4[..., 0:1] != 0)
     # two lightlike beams + time reference
     assert body.num_add == 3
     assert roles["spurions"] == 3

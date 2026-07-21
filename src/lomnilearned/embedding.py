@@ -88,7 +88,7 @@ def add_global_tokens(mv, s, mask, num_tokens):
 
 def embed_jets(
     fourmomenta,
-    mask=None,
+    mask,
     pid=None,
     pid_dim=9,
     add_info=None,
@@ -108,17 +108,15 @@ def embed_jets(
     Items are ordered [global tokens | spurions | particles]; heads slice with
     the returned counts. Kinematics arrive as 4-momenta (B, N, 4) in
     (E, px, py, pz) — callers holding collider variables convert with
-    coords.collider_to_fourmomenta first; the E != 0 padding convention is
-    read here. pid (B, N) and add_info (B, N, num_add) are per-particle;
+    coords.collider_to_fourmomenta first — with a boolean validity mask
+    (B, N[, 1]). pid (B, N) and add_info (B, N, num_add) are per-particle;
     cond (B, C) and time_embed (B, T) are per-event and broadcast to the
     scalar channels of every item.
 
     Returns mv (B, I, 1, 16), s (B, I, S), mask (B, I, 1) bool, and the
     dict of item counts {"tokens", "spurions", "particles"}.
     """
-    if mask is None:
-        mask = fourmomenta[:, :, 0:1] != 0
-    elif mask.dim() == fourmomenta.dim() - 1:
+    if mask.dim() == fourmomenta.dim() - 1:
         mask = mask.unsqueeze(-1)
 
     mv = embed_vector(fourmomenta / momentum_scale).unsqueeze(-2)

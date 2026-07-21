@@ -38,8 +38,13 @@ def lorentz_boost(rapidity=0.3, direction=(0.3, -0.5, 0.8)):
     return boost
 
 
+def to_p4(x):
+    return collider_to_fourmomenta(x, x[..., 2:3] != 0)
+
+
 def boost_collider(x, boost):
-    return fourmomenta_to_collider(collider_to_fourmomenta(x) @ boost.T)
+    p4 = to_p4(x)
+    return fourmomenta_to_collider(p4 @ boost.T, p4[..., 0:1] != 0)
 
 
 def make_body(spurion_scale):
@@ -80,19 +85,21 @@ def make_classifier(spurion_scale):
 
 def test_body_scalars_invariant_under_boosts():
     body = make_body(spurion_scale=0.0)
-    p4 = collider_to_fourmomenta(make_physical_batch())
+    p4 = to_p4(make_physical_batch())
     boost = lorentz_boost()
-    _, s, _, _ = body(p4)
-    _, s_boosted, _, _ = body(p4 @ boost.T)
+    mask = p4[..., 0:1] != 0
+    _, s, _, _ = body(p4, mask)
+    _, s_boosted, _, _ = body(p4 @ boost.T, mask)
     torch.testing.assert_close(s_boosted, s, atol=1e-9, rtol=1e-9)
 
 
 def test_body_vector_outputs_covariant_under_boosts():
     body = make_body(spurion_scale=0.0)
-    p4 = collider_to_fourmomenta(make_physical_batch())
+    p4 = to_p4(make_physical_batch())
     boost = lorentz_boost()
-    mv, _, _, _ = body(p4)
-    mv_boosted, _, _, _ = body(p4 @ boost.T)
+    mask = p4[..., 0:1] != 0
+    mv, _, _, _ = body(p4, mask)
+    mv_boosted, _, _, _ = body(p4 @ boost.T, mask)
     v = extract_vector(mv).squeeze(-2)
     v_boosted = extract_vector(mv_boosted).squeeze(-2)
     torch.testing.assert_close(v_boosted, v @ boost.T, atol=1e-9, rtol=1e-9)
@@ -150,8 +157,11 @@ def test_generator_scalar_velocities_invariant_under_boosts():
     time = torch.full((z.shape[0],), 0.5, dtype=torch.float64)
     boost = lorentz_boost()
 
-    v = network_wrapper(model, z, cond, None, None, y, time)
-    v_boosted = network_wrapper(model, boost_collider(z, boost), cond, None, None, y, time)
+    v = network_wrapper(model, z, z[..., 2:3] != 0, cond, None, None, y, time)
+    z_boosted = boost_collider(z, boost)
+    v_boosted = network_wrapper(
+        model, z_boosted, z_boosted[..., 2:3] != 0, cond, None, None, y, time
+    )
 
     # the log pT / log E velocity components come from the invariant scalar
     # output channels, so they must not move under a boost of the input state

@@ -44,23 +44,24 @@ def get_ad_eps(x, mask):
     return eps * mask
 
 
-def perturb(x, time):
+def perturb(x, time, mask):
     # Trajectories are straight in collider space (the reference CFM's
     # coordinates_straight); the network sees 4-momenta only at its input
-    mask = x[:, :, 2:3] != 0
     eps = get_ad_eps(x, mask)
     logsnr, alpha, sigma = get_logsnr_alpha_sigma(time)
     z = alpha * x + sigma * eps
     return z, eps - x, torch.ones_like(x)
 
 
-def network_wrapper(model, z, condition, pid, add_info, y, time):
+def network_wrapper(model, z, mask, condition, pid, add_info, y, time):
     # z is in collider space; the body consumes 4-momenta and the generator
     # head returns the collider-space velocity (jacobian + scalar_dims)
     base_model = model.module if hasattr(model, "module") else model
-    fourmomenta = collider_to_fourmomenta(z)
-    mv, s, mask, roles = base_model.body(fourmomenta, condition, pid, add_info, time)
-    return base_model.generator(mv, s, mask, roles, y, fourmomenta)
+    fourmomenta = collider_to_fourmomenta(z, mask)
+    mv, s, item_mask, roles = base_model.body(
+        fourmomenta, mask, condition, pid, add_info, time
+    )
+    return base_model.generator(mv, s, item_mask, roles, y, fourmomenta)
 
 
 def generate(
@@ -79,18 +80,17 @@ def generate(
     # Let's create the mask for the zero-padded particles
     nparts = (100 * cond[:, multiplicity_idx]).int().view((-1, 1)).to(device)
     max_part = x.shape[1]
-    mask = torch.tile(
-        torch.arange(max_part).to(device), (nparts.shape[0], 1)
-    ) < torch.tile(nparts, (1, max_part))
-    mask = mask.float().unsqueeze(-1)
+    mask = (
+        torch.tile(torch.arange(max_part).to(device), (nparts.shape[0], 1))
+        < torch.tile(nparts, (1, max_part))
+    ).unsqueeze(-1)
 
     # Integrate in collider space, where the trajectories are straight
     x_0 = get_ad_eps(x, mask)
 
     def ode_wrapper(t, x_t):
         time = t * torch.ones((nsample,)).to(device)
-        x_t = x_t * mask
-        v = network_wrapper(model, x_t, cond, pid, add_info, y, time)
+        v = network_wrapper(model, x_t, mask, cond, pid, add_info, y, time)
         return v
 
     x_t = odeint(
