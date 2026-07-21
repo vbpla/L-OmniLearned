@@ -1,0 +1,160 @@
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from lgatr import embed_vector, get_spurions
+
+# fourmomenta are O(20 GeV); rescale so multivector inputs are O(1)
+# (the L-GATr paper's convention); spurions are added after the rescale
+MOMENTUM_SCALE = 20.0
+
+
+class ScalarGroupDropout(nn.Module):
+    # Modality dropout without rescaling, one draw per event
+    def __init__(self, rate):
+        super().__init__()
+        self.rate = rate
+
+    def forward(self, groups):
+        if not self.training or self.rate == 0:
+            return groups
+        out = []
+        for g in groups:
+            keep_shape = (g.shape[0],) + (1,) * (g.ndim - 1)
+            keep = torch.empty(keep_shape, device=g.device).bernoulli_(1 - self.rate)
+            out.append(g * keep)
+        return out
+
+
+def broadcast_global(s, glob):
+    # append a per-event vector (B, G) to the scalar channels of every item
+    return torch.cat([s, glob.unsqueeze(1).expand(-1, s.shape[1], -1)], dim=-1)
+
+
+def one_hot_pid(pid, pid_dim):
+    # index 0 is the padding pid and maps to the zero vector (padding_idx analogue)
+    onehot = F.one_hot(pid.long(), pid_dim).to(torch.get_default_dtype())
+    return onehot * (pid != 0).unsqueeze(-1)
+
+
+def add_spurions(
+    mv,
+    s,
+    mask,
+    beam_spurion="xyplane",
+    add_time_spurion=True,
+    beam_mirror=True,
+    spurion_scale=1.0,
+):
+    # prepend the symmetry-breaking reference multivectors as extra items,
+    # with zero scalar channels and always-valid mask
+    batch, _, channels, _ = mv.shape
+    spurions = (
+        get_spurions(
+            beam_spurion=beam_spurion,
+            add_time_spurion=add_time_spurion,
+            beam_mirror=beam_mirror,
+            device=mv.device,
+            dtype=mv.dtype,
+        )
+        * spurion_scale
+    )
+    num_spurions = spurions.shape[0]
+    spurions = spurions.view(1, num_spurions, 1, 16).expand(
+        batch, num_spurions, channels, 16
+    )
+    mv = torch.cat([spurions, mv], dim=1)
+    s = torch.cat([s.new_zeros(batch, num_spurions, s.shape[-1]), s], dim=1)
+    mask = torch.cat(
+        [mask.new_ones(batch, num_spurions, 1), mask], dim=1
+    )
+    return mv, s, mask, num_spurions
+
+
+def add_global_tokens(mv, s, mask, num_tokens):
+    # prepend CLS tokens: zero multivector, identity via one-hot scalar ids widening every item
+    batch, num_items, channels, _ = mv.shape
+    token_mv = mv.new_zeros(batch, num_tokens, channels, 16)
+    token_id = torch.eye(num_tokens, device=s.device, dtype=s.dtype)
+    token_s = torch.cat(
+        [s.new_zeros(num_tokens, s.shape[-1]), token_id], dim=-1
+    ).expand(batch, num_tokens, -1)
+    s = torch.cat([s, s.new_zeros(batch, num_items, num_tokens)], dim=-1)
+    mv = torch.cat([token_mv, mv], dim=1)
+    s = torch.cat([token_s, s], dim=1)
+    mask = torch.cat([mask.new_ones(batch, num_tokens, 1), mask], dim=1)
+    return mv, s, mask, num_tokens
+
+
+def embed_jets(
+    fourmomenta,
+    mask=None,
+    pid=None,
+    pid_dim=9,
+    add_info=None,
+    cond=None,
+    time_embed=None,
+    num_tokens=4,
+    beam_spurion="xyplane",
+    add_time_spurion=True,
+    beam_mirror=True,
+    spurion_scale=1.0,
+    feature_dropout=None,
+):
+    """
+    Build the L-GATr input streams from a batch of jets.
+
+    Items are ordered [global tokens | spurions | particles]; heads slice with
+    the returned counts. Kinematics arrive as 4-momenta (B, N, 4) in
+    (E, px, py, pz) — callers holding collider variables convert with
+    coords.collider_to_fourmomenta first; the E != 0 padding convention is
+    read here. pid (B, N) and add_info (B, N, num_add) are per-particle;
+    cond (B, C) and time_embed (B, T) are per-event and broadcast to the
+    scalar channels of every item.
+
+    Returns mv (B, I, 1, 16), s (B, I, S), mask (B, I, 1) bool, and the
+    dict of item counts {"tokens", "spurions", "particles"}.
+    """
+    if mask is None:
+        mask = fourmomenta[:, :, 0:1] != 0
+    elif mask.dim() == fourmomenta.dim() - 1:
+        mask = mask.unsqueeze(-1)
+
+    mv = embed_vector(fourmomenta / MOMENTUM_SCALE).unsqueeze(-2)
+
+    groups = []
+    if pid is not None:
+        groups.append(one_hot_pid(pid, pid_dim))
+    if add_info is not None:
+        groups.append(add_info)
+    if feature_dropout is not None:
+        groups = feature_dropout(groups)
+
+    s = (
+        torch.cat(groups, dim=-1)
+        if groups
+        else fourmomenta.new_zeros(*fourmomenta.shape[:2], 0)
+    )
+    if cond is not None:
+        s = broadcast_global(s, cond)
+    if time_embed is not None:
+        s = broadcast_global(s, time_embed)
+    s = s * mask
+
+    mv, s, mask, num_spurions = add_spurions(
+        mv,
+        s,
+        mask,
+        beam_spurion=beam_spurion,
+        add_time_spurion=add_time_spurion,
+        beam_mirror=beam_mirror,
+        spurion_scale=spurion_scale,
+    )
+    mv, s, mask, num_tokens = add_global_tokens(mv, s, mask, num_tokens)
+
+    roles = {
+        "tokens": num_tokens,
+        "spurions": num_spurions,
+        "particles": fourmomenta.shape[1],
+    }
+    return mv, s, mask, roles
