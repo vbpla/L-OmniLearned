@@ -1,9 +1,8 @@
 import pytest
 import torch
 
-from lomnilearned.coords import collider_to_fourmomenta
 from lomnilearned.diffusion import generate, perturb
-from lomnilearned.network import PET2
+from lomnilearned.network import LOmniLearned
 
 
 def make_batch(batch=3, npart=12, seed=0):
@@ -23,7 +22,7 @@ def make_batch(batch=3, npart=12, seed=0):
 
 def make_tiny_model(mode="generator"):
     torch.manual_seed(0)
-    return PET2(
+    return LOmniLearned(
         input_dim=4,
         conditional=True,
         cond_dim=3,
@@ -37,18 +36,17 @@ def make_tiny_model(mode="generator"):
     )
 
 
-def test_perturb_t0_is_transformed_data():
+def test_perturb_t0_is_data_in_collider_space():
     x = make_batch()
     z, v, v_weight = perturb(x, torch.zeros(x.shape[0]))
-    # t=0: alpha=1, sigma=0 -> z is the data itself, in (E, px, py, pz)
-    torch.testing.assert_close(z, collider_to_fourmomenta(x))
+    # t=0: alpha=1, sigma=0 -> z is the data itself; trajectories are straight
+    # in collider space, so no coordinate transform is applied
+    torch.testing.assert_close(z, x)
     assert torch.all(v_weight == 1.0)
-    # v = eps - x in the fourmomenta basis; the noise endpoint eps = x + v is a
-    # pushed-forward collider sample, so its energies must be positive
-    valid = x[..., 2] != 0
-    eps = collider_to_fourmomenta(x) + v
-    assert torch.all(eps[..., 0][valid] > 0)
-    assert torch.all(eps[~valid] == 0)
+    # the noise endpoint eps = x + v is a fitted collider-space sample
+    eps = x + v
+    assert torch.isfinite(eps).all()
+    assert torch.all(eps[x[..., 2] == 0] == 0)
 
 
 def test_perturb_padded_slots_stay_zero():
@@ -59,7 +57,7 @@ def test_perturb_padded_slots_stay_zero():
     assert torch.isfinite(z).all() and torch.isfinite(v).all()
 
 
-def test_pet2_forward_runs():
+def test_forward_runs_and_backprops():
     model = make_tiny_model()
     x = make_batch()
     y = torch.randint(0, 2, (x.shape[0],))
@@ -68,6 +66,10 @@ def test_pet2_forward_runs():
     assert outputs["z_pred"].shape == x.shape
     assert torch.isfinite(outputs["z_pred"]).all()
     assert torch.isfinite(outputs["v"]).all()
+    # gradients must survive the in-place SCALAR_DIMS overwrite in the head
+    ((outputs["z_pred"] - outputs["v"]) ** 2).mean().backward()
+    grads = [p.grad for p in model.generator.parameters() if p.grad is not None]
+    assert grads and all(torch.isfinite(g).all() for g in grads)
 
 
 def test_generate_returns_collider_features():
@@ -88,7 +90,7 @@ def test_generate_returns_collider_features():
 
 def test_generator_rejects_non_kinematic_input_width():
     torch.manual_seed(0)
-    model = PET2(
+    model = LOmniLearned(
         input_dim=7,
         mode="generator",
         base_dim=16,

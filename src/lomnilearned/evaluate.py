@@ -1,5 +1,5 @@
 import torch
-from lomnilearned.network import PET2
+from lomnilearned.network import LOmniLearned
 from lomnilearned.dataloader import load_data
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
@@ -145,7 +145,7 @@ def run(
     model_params = get_model_parameters(model_size)
 
     # set up model
-    model = PET2(
+    model = LOmniLearned(
         input_dim=num_feat,
         conditional=conditional,
         cond_dim=num_cond,

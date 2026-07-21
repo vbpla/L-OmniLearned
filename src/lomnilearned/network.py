@@ -1,19 +1,31 @@
 import torch
 import torch.nn as nn
 
+from lgatr import ConditionalLGATr, LGATr, extract_vector, get_num_spurions
 
 from lomnilearned.layers import (
-    NoScaleDropout,
     MLP,
-    AttBlock,
     DynamicTanh,
-    InputBlock,
-    TokenAttBlock,
+)
+from lomnilearned.coords import (
+    SCALAR_DIMS,
+    collider_to_fourmomenta,
+    velocity_fourmomenta_to_collider,
 )
 from lomnilearned.diffusion import MPFourier, perturb
+from lomnilearned.embedding import ScalarGroupDropout, broadcast_global, embed_jets
 
 
-class PET2(nn.Module):
+def attn_mask_kwargs(mask):
+    # Validity mask (B, I[, 1]) -> key-only SDPA mask (B, 1, 1, I): queries
+    # attend only valid keys; padded queries still attend somewhere, so softmax
+    # never sees an all-masked row (their outputs are re-masked downstream)
+    if mask.dim() == 3:
+        mask = mask.squeeze(-1)
+    return {"attn_mask": mask[:, None, None, :]}
+
+
+class LOmniLearned(nn.Module):
     def __init__(
         self,
         input_dim,
@@ -36,6 +48,7 @@ class PET2(nn.Module):
         mlp_drop=0.0,
         attn_drop=0.0,
         feature_drop=0.0,
+        spurion_scale=1.0,
     ):
         super().__init__()
         self.mode = mode
@@ -46,7 +59,7 @@ class PET2(nn.Module):
         ]:
             raise ValueError(f"Mode '{self.mode}' not supported.")
 
-        self.body = PET_body(
+        self.body = LGATrBody(
             input_dim,
             base_dim,
             num_transformers=num_transformers,
@@ -65,6 +78,7 @@ class PET2(nn.Module):
             add_info=add_info,
             add_dim=add_dim,
             use_time=self.mode in ["generator", "pretrain"],
+            spurion_scale=spurion_scale,
         )
 
         self.num_add = self.body.num_add
@@ -75,7 +89,7 @@ class PET2(nn.Module):
         use_classifier = self.mode in ["classifier", "pretrain"]
         use_generator = self.mode in ["generator", "pretrain"]
         if use_classifier:
-            self.classifier = PET_classifier(
+            self.classifier = LGATrClassifier(
                 base_dim,
                 num_transformers=num_transformers_head,
                 num_heads=num_heads,
@@ -89,7 +103,7 @@ class PET2(nn.Module):
             )
 
         if use_generator:
-            self.generator = PET_generator(
+            self.generator = LGATrGenerator(
                 input_dim,
                 base_dim,
                 num_transformers=num_transformers_head,
@@ -114,7 +128,12 @@ class PET2(nn.Module):
                 if m.bias is not None:
                     nn.init.constant_(m.bias, 0)
 
-        self.apply(_init_weights)
+        # Only the classifier's invariant readout layers: every lgatr module
+        # (body, both heads' nets) carries its own (non-default) initialization
+        # that a blanket xavier pass over nn.Linear would clobber
+        if self.classifier is not None:
+            self.classifier.fc.apply(_init_weights)
+            self.classifier.out.apply(_init_weights)
 
     def no_weight_decay(self):
         # Specify parameters that should not be decayed
@@ -126,13 +145,18 @@ class PET2(nn.Module):
         time = torch.rand(size=(x.shape[0],)).to(x.device)
 
         if self.mode in ["generator", "pretrain"]:
+            # Trajectories (z, v) live in collider space; the body consumes
+            # 4-momenta, converted once at the network boundary
             z, v, v_weight = perturb(x, time)
-            z_body = self.body(z, cond, pid, add_info, time)
-            z_pred = self.generator(z_body, y)
+            z4 = collider_to_fourmomenta(z)
+            mv, s, mask, roles = self.body(z4, cond, pid, add_info, time)
+            z_pred = self.generator(mv, s, mask, roles, y, z4)
 
         if self.mode in ["classifier", "pretrain"]:
-            x_body = self.body(x, cond, pid, add_info, torch.zeros_like(time))
-            y_pred = self.classifier(x_body)
+            mv, s, mask, roles = self.body(
+                collider_to_fourmomenta(x), cond, pid, add_info, torch.zeros_like(time)
+            )
+            y_pred = self.classifier(mv, s, mask, roles)
 
         return {
             "y_pred": y_pred,
@@ -142,7 +166,14 @@ class PET2(nn.Module):
         }
 
 
-class PET_classifier(nn.Module):
+class LGATrClassifier(nn.Module):
+    """
+    ConditionalLGATr classifier head: the global tokens are the main/query
+    stream (self-attention unmasked, all tokens are real); the remaining items
+    are the read-only condition (padding-masked cross-attention). Logits come
+    from the flattened token scalar outputs through the invariant fc/out layers.
+    """
+
     def __init__(
         self,
         base_dim,
@@ -159,20 +190,20 @@ class PET_classifier(nn.Module):
         super().__init__()
         self.num_tokens = num_tokens
 
-        self.in_blocks = nn.ModuleList(
-            [
-                TokenAttBlock(
-                    dim=base_dim,
-                    num_heads=num_heads,
-                    mlp_ratio=mlp_ratio,
-                    attn_drop=attn_drop,
-                    mlp_drop=mlp_drop,
-                    act_layer=act_layer,
-                    norm_layer=norm_layer,
-                    num_tokens=self.num_tokens,
-                )
-                for _ in range(num_transformers)
-            ]
+        self.net = ConditionalLGATr(
+            num_blocks=num_transformers,
+            in_mv_channels=1,
+            condition_mv_channels=1,
+            out_mv_channels=1,
+            hidden_mv_channels=16,
+            in_s_channels=base_dim,
+            condition_s_channels=base_dim,
+            out_s_channels=base_dim,
+            hidden_s_channels=base_dim,
+            attention={"num_heads": num_heads},
+            crossattention={"num_heads": num_heads},
+            mlp={},
+            dropout_prob=mlp_drop if mlp_drop > 0 else None,
         )
 
         self.fc = MLP(
@@ -185,27 +216,27 @@ class PET_classifier(nn.Module):
 
         self.out = nn.Linear(self.num_tokens * base_dim, num_classes)
 
-        self.initialize_weights()
-
-    def initialize_weights(self):
-        def _init_weights(m):
-            if isinstance(m, nn.Linear):
-                if m.bias is not None:
-                    nn.init.constant_(m.bias, 0)
-
-        self.apply(_init_weights)
-
-    def forward(self, x):
-        B = x.shape[0]
-        mask = x[:, self.num_tokens :, 2:3] != 0
-        for ib, blk in enumerate(self.in_blocks):
-            x = blk(x, mask=mask)
-
-        x = self.fc(x[:, : self.num_tokens].reshape(B, -1))
+    def forward(self, mv, s, mask, roles):
+        num_tokens = roles["tokens"]
+        _, out_s = self.net(
+            mv[:, :num_tokens],
+            mv[:, num_tokens:],
+            scalars=s[:, :num_tokens],
+            scalars_condition=s[:, num_tokens:],
+            crossattn_kwargs=attn_mask_kwargs(mask[:, num_tokens:]),
+        )
+        x = self.fc(out_s.reshape(out_s.shape[0], -1))
         return self.out(x)
 
 
-class PET_generator(nn.Module):
+class LGATrGenerator(nn.Module):
+    """
+    L-GATr generator head: conditions on the class label as broadcast one-hot
+    scalars and returns the collider-space velocity — the extract_vector output
+    jacobian-converted, with the SCALAR_DIMS components read from the scalar
+    output channels instead.
+    """
+
     def __init__(
         self,
         output_size,
@@ -223,79 +254,47 @@ class PET_generator(nn.Module):
         skip_pid=False,
     ):
         super().__init__()
-        self.num_tokens = num_tokens
-        self.num_add = num_add
         self.num_classes = num_classes
         self.skip_pid = skip_pid
 
+        in_s_channels = base_dim
         if not self.skip_pid:
-            self.pid_embed = nn.Sequential(
-                nn.Embedding(num_classes, base_dim),
-                MLP(
-                    base_dim,
-                    int(mlp_ratio * base_dim),
-                    out_features=base_dim,
-                    act_layer=act_layer,
-                    drop=mlp_drop,
-                ),
-            )
-            self.num_add = self.num_add + 1
+            # Class-label conditioning enters here, not in the shared body,
+            # so pretrain-mode classification never sees the label
+            in_s_channels += num_classes
 
-        self.in_blocks = nn.ModuleList(
-            [
-                AttBlock(
-                    dim=base_dim,
-                    num_heads=num_heads,
-                    mlp_ratio=mlp_ratio,
-                    attn_drop=attn_drop,
-                    mlp_drop=mlp_drop,
-                    act_layer=act_layer,
-                    norm_layer=norm_layer,
-                    num_tokens=num_tokens,
-                )
-                for _ in range(num_transformers)
-            ]
+        self.net = LGATr(
+            num_blocks=num_transformers,
+            in_mv_channels=1,
+            out_mv_channels=1,
+            hidden_mv_channels=16,
+            in_s_channels=in_s_channels,
+            out_s_channels=output_size,
+            hidden_s_channels=base_dim,
+            attention={"num_heads": num_heads},
+            mlp={},
+            dropout_prob=mlp_drop if mlp_drop > 0 else None,
         )
 
-        self.fc = nn.Sequential(
-            MLP(
-                base_dim,
-                int(mlp_ratio * base_dim),
-                act_layer=act_layer,
-                drop=mlp_drop,
-            ),
-        )
-
-        self.out = nn.Linear(base_dim, output_size)
-
-        self.initialize_weights()
-
-    def initialize_weights(self):
-        def _init_weights(m):
-            if isinstance(m, nn.Linear):
-                if m.bias is not None:
-                    nn.init.constant_(m.bias, 0)
-
-        self.apply(_init_weights)
-
-    def forward(self, x, y=None):
-        # Add tokens and label embedding
-        mask = x[:, :, 2:3] != 0
-
+    def forward(self, mv, s, mask, roles, y, fourmomenta):
         if not self.skip_pid and y is not None:
-            mask = torch.cat([torch.ones_like(mask[:, :1]), mask], 1)
-            x = torch.cat([self.pid_embed(y).unsqueeze(1), x], 1) * mask
+            label = nn.functional.one_hot(y.long(), self.num_classes).to(s.dtype)
+            s = broadcast_global(s, label) * mask
 
-        for ib, blk in enumerate(self.in_blocks):
-            x = blk(x, mask=mask)
-        x = (
-            self.fc(x[:, self.num_add + self.num_tokens :])
-            * mask[:, self.num_add + self.num_tokens :]
+        mv_out, s_out = self.net(mv, scalars=s, **attn_mask_kwargs(mask))
+
+        start = roles["tokens"] + roles["spurions"]
+        particle_mask = mask[:, start:]
+        v_fourmomenta = extract_vector(mv_out[:, start:]).squeeze(-2)
+
+        v = velocity_fourmomenta_to_collider(
+            v_fourmomenta, fourmomenta, particle_mask
         )
-        return self.out(x) * mask[:, self.num_add + self.num_tokens :]
+        v[..., SCALAR_DIMS] = s_out[:, start:][..., SCALAR_DIMS]
+        return v * particle_mask
 
 
-class PET_body(nn.Module):
+class LGATrBody(nn.Module):
     def __init__(
         self,
         input_dim,
@@ -316,135 +315,68 @@ class PET_body(nn.Module):
         add_info=False,
         add_dim=4,
         use_time=False,
+        spurion_scale=1.0,
     ):
         super().__init__()
         self.input_dim = input_dim
         self.use_time = use_time
         self.conditional = conditional
         self.pid = pid
+        self.pid_dim = pid_dim
         self.add_info = add_info
-        self.embed = InputBlock(
-            in_features=input_dim,
-            hidden_features=int(mlp_ratio * base_dim),
-            out_features=base_dim,
-            norm_layer=norm_layer,
-            act_layer=act_layer,
-        )
+        self.num_tokens = num_tokens
+        # spurion_scale=0 turns off the symmetry breaking (equivariance tests)
+        self.spurion_scale = spurion_scale
+        # Spurions replace the cond/time extra tokens as the non-CLS extra items
+        self.num_add = get_num_spurions()
 
-        self.num_add = 0
-        if self.conditional:
-            self.cond_embed = nn.Sequential(
-                MLP(
-                    in_features=cond_dim,
-                    hidden_features=base_dim,
-                    out_features=base_dim,
-                    norm_layer=norm_layer,
-                    act_layer=act_layer,
-                )
-            )
-            self.num_add += 1
-
+        self.feature_dropout = ScalarGroupDropout(feature_drop)
         if self.use_time:
             # Time embedding module for diffusion timesteps
             self.MPFourier = MPFourier(base_dim)
-            self.time_embed = MLP(
-                in_features=base_dim,
-                hidden_features=int(mlp_ratio * base_dim),
-                out_features=base_dim,
-                norm_layer=norm_layer,
-                act_layer=act_layer,
-                bias=False,
-            )
-            self.num_add += 1
 
-        if self.add_info:
-            self.add_embed = nn.Sequential(
-                MLP(
-                    in_features=add_dim,
-                    hidden_features=int(mlp_ratio * base_dim),
-                    out_features=base_dim,
-                    norm_layer=norm_layer,
-                    act_layer=act_layer,
-                    bias=False,
-                ),
-                NoScaleDropout(feature_drop),
-            )
-
+        # Scalar input channels, matching the embed_jets assembly order:
+        # [pid one-hot | add_info | cond | time | token ids]
+        in_s_channels = num_tokens
         if self.pid:
-            # Will assume PIDs are just a list of integers and use the embedding layer, notice that zero_pid_idx is used to map zero-padded entries
-            self.pid_embed = nn.Sequential(
-                nn.Embedding(pid_dim, base_dim, padding_idx=0),
-                NoScaleDropout(feature_drop),
-            )
+            in_s_channels += pid_dim
+        if self.add_info:
+            in_s_channels += add_dim
+        if self.conditional:
+            in_s_channels += cond_dim
+        if self.use_time:
+            in_s_channels += base_dim
 
-        self.num_tokens = num_tokens
-        self.token = nn.Parameter(1e-3 * torch.ones(1, self.num_tokens, base_dim))
-
-        self.num_heads = num_heads
-
-        self.in_blocks = nn.ModuleList(
-            [
-                AttBlock(
-                    dim=base_dim,
-                    num_heads=num_heads,
-                    mlp_ratio=mlp_ratio,
-                    attn_drop=attn_drop,
-                    mlp_drop=mlp_drop,
-                    act_layer=act_layer,
-                    norm_layer=norm_layer,
-                    num_tokens=num_tokens + self.num_add,
-                )
-                for _ in range(num_transformers)
-            ]
+        self.net = LGATr(
+            num_blocks=num_transformers,
+            in_mv_channels=1,
+            out_mv_channels=1,
+            hidden_mv_channels=16,
+            in_s_channels=in_s_channels,
+            out_s_channels=base_dim,
+            hidden_s_channels=base_dim,
+            attention={"num_heads": num_heads},
+            mlp={},
+            dropout_prob=mlp_drop if mlp_drop > 0 else None,
         )
 
-        self.norm = norm_layer(base_dim)
-
-        self.initialize_weights()
-
-    def initialize_weights(self):
-        nn.init.trunc_normal_(self.token, mean=0.0, std=0.02, a=-2.0, b=2.0)
-
-        def _init_weights(m):
-            if isinstance(m, nn.Linear):
-                if m.bias is not None:
-                    nn.init.constant_(m.bias, 0)
-
-        self.apply(_init_weights)
-
     def forward(self, x, cond=None, pid=None, add_info=None, time=None):
-        B = x.shape[0]
-        mask = x[:, :, 2:3] != 0
-        token = self.token.expand(B, -1, -1)
-
-        x, _ = self.embed(x, mask)
-        # Add classification tokens
-
-        if pid is not None and self.pid:
-            # Encode the PID info
-            x = x + self.pid_embed(pid) * mask
-        if add_info is not None and self.add_info:
-            x = x + self.add_embed(add_info) * mask
-
-        if cond is not None and self.conditional:
-            # Conditional information: jet level quantities for example
-            x = torch.cat([self.cond_embed(cond).unsqueeze(1), x], 1)
-
-        if self.use_time and time is not None:
-            # Create time token
-            x = torch.cat([self.time_embed(self.MPFourier(time)).unsqueeze(1), x], 1)
-
-        x = torch.cat([token, x], 1)
-
-        # Create a new mask based on the updated point cloud with additional tokens
-        mask = x[:, :, 2:3] != 0
-
-        attn_mask = mask.float() @ mask.float().transpose(-1, -2)
-        attn_mask = ~(attn_mask.bool()).repeat_interleave(self.num_heads, dim=0)
-        attn_mask = attn_mask.float() * -1e9
-
-        for ib, blk in enumerate(self.in_blocks):
-            x = blk(x, mask=mask, attn_mask=attn_mask)
-
-        x = self.norm(x) * mask
-        return x
+        # x arrives as 4-momenta (E, px, py, pz); see embed_jets
+        time_embed = (
+            self.MPFourier(time) if self.use_time and time is not None else None
+        )
+        mv, s, mask, roles = embed_jets(
+            x,
+            pid=pid if self.pid else None,
+            pid_dim=self.pid_dim,
+            add_info=add_info if self.add_info else None,
+            cond=cond if self.conditional else None,
+            time_embed=time_embed,
+            num_tokens=self.num_tokens,
+            spurion_scale=self.spurion_scale,
+            feature_dropout=self.feature_dropout,
+        )
+        mv_out, s_out = self.net(mv, scalars=s, **attn_mask_kwargs(mask))
+        # Dual-stream output with padded items re-zeroed; items stay ordered
+        # [tokens | spurions | particles] and roles carries the counts
+        return mv_out * mask.unsqueeze(-1), s_out * mask, mask, roles

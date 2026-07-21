@@ -1,7 +1,6 @@
 import torch
 
-# generic numerical stability cutoff
-# log(x) -> log(x.clamp(min=EPS2)) to keep padded/unphysical entries finite
+# generic stability cutoff for log/division clamps
 EPS2 = 1e-10
 
 # exp(x) -> exp(x.clamp(max=CUTOFF)); sinh likewise
@@ -43,10 +42,8 @@ def _validity_mask(x, mask, column):
 
 
 def collider_to_fourmomenta(x, mask=None):
-    # (eta, phi, log pT, log E) -> (E, px, py, pz), the component order of
-    # lgatr's embed_vector; frame-agnostic, so jet-relative (eta, phi) is fine.
-    # Padded slots must be re-zeroed (exp(0) = 1 would turn them into fake
-    # particles); mask defaults to the log pT != 0 convention.
+    # (eta, phi, log pT, log E) -> (E, px, py, pz), lgatr's embed_vector order.
+    # Padded slots are re-zeroed (exp(0) = 1); mask defaults to log pT != 0.
     if x.shape[-1] != 4:
         raise ValueError(
             f"Expected 4 kinematic features (eta, phi, log pT, log E), got {x.shape[-1]}"
@@ -83,3 +80,29 @@ def fourmomenta_to_collider(fourmomenta, mask=None):
     x = torch.stack((eta, phi, log_pt, log_energy), dim=-1) * mask
     assert torch.isfinite(x).all()
     return x
+
+
+# log-transformed components (log pT, log E) whose velocities come from scalar
+# network outputs instead of the jacobian (GATrCFM's scalar_dims trick)
+SCALAR_DIMS = [2, 3]
+
+
+def velocity_fourmomenta_to_collider(v, fourmomenta, mask=None):
+    # jacobian of fourmomenta_to_collider applied to a fourmomenta velocity:
+    # v_x = (dx/dp) v_p for x = (eta, phi, log pT, log E)
+    mask = _validity_mask(fourmomenta, mask, column=0)
+
+    energy, px, py, pz = unpack_last(fourmomenta)
+    v_energy, v_px, v_py, v_pz = unpack_last(v)
+
+    pt2 = (px**2 + py**2).clamp(min=EPS2)
+    p_abs = torch.sqrt((pt2 + pz**2).clamp(min=EPS2))
+
+    v_log_pt = (px * v_px + py * v_py) / pt2
+    v_phi = (px * v_py - py * v_px) / pt2
+    v_eta = (v_pz - pz * v_log_pt) / p_abs
+    v_log_energy = v_energy / energy.clamp(min=EPS2)
+
+    v_x = torch.stack((v_eta, v_phi, v_log_pt, v_log_energy), dim=-1) * mask
+    assert torch.isfinite(v_x).all()
+    return v_x

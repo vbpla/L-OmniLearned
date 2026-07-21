@@ -3,7 +3,7 @@ import torch.nn as nn
 import numpy as np
 from torchdiffeq import odeint
 
-from lomnilearned.coords import collider_to_fourmomenta, fourmomenta_to_collider
+from lomnilearned.coords import collider_to_fourmomenta
 
 
 class MPFourier(nn.Module):
@@ -45,23 +45,22 @@ def get_ad_eps(x, mask):
 
 
 def perturb(x, time):
-    # x arrives in collider features; the diffusion runs in (E, px, py, pz),
-    # with the fitted collider noise pushed forward through the same map so
-    # the base distribution stays physical.
+    # Trajectories are straight in collider space (the reference CFM's
+    # coordinates_straight); the network sees 4-momenta only at its input
     mask = x[:, :, 2:3] != 0
     eps = get_ad_eps(x, mask)
-    x = collider_to_fourmomenta(x, mask)
-    eps = collider_to_fourmomenta(eps, mask)
     logsnr, alpha, sigma = get_logsnr_alpha_sigma(time)
     z = alpha * x + sigma * eps
     return z, eps - x, torch.ones_like(x)
 
 
 def network_wrapper(model, z, condition, pid, add_info, y, time):
+    # z is in collider space; the body consumes 4-momenta and the generator
+    # head returns the collider-space velocity (jacobian + scalar_dims)
     base_model = model.module if hasattr(model, "module") else model
-    x = base_model.body(z, condition, pid, add_info, time)
-    x = base_model.generator(x, y)
-    return x
+    fourmomenta = collider_to_fourmomenta(z)
+    mv, s, mask, roles = base_model.body(fourmomenta, condition, pid, add_info, time)
+    return base_model.generator(mv, s, mask, roles, y, fourmomenta)
 
 
 def generate(
@@ -85,8 +84,8 @@ def generate(
     ) < torch.tile(nparts, (1, max_part))
     mask = mask.float().unsqueeze(-1)
 
-    # Integrate in (E, px, py, pz); noise pushed forward as in perturb
-    x_0 = collider_to_fourmomenta(get_ad_eps(x, mask), mask)
+    # Integrate in collider space, where the trajectories are straight
+    x_0 = get_ad_eps(x, mask)
 
     def ode_wrapper(t, x_t):
         time = t * torch.ones((nsample,)).to(device)
@@ -100,5 +99,4 @@ def generate(
         t=torch.tensor(np.linspace(1, 0, nsteps)).to(device, dtype=x_0.dtype),
         method="midpoint",
     )
-    # Downstream writers always consume collider features
-    return fourmomenta_to_collider(x_t[-1], mask)
+    return x_t[-1]

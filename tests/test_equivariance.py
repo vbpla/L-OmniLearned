@@ -1,0 +1,160 @@
+import torch
+
+from lgatr import extract_vector
+
+from lomnilearned.coords import (
+    SCALAR_DIMS,
+    collider_to_fourmomenta,
+    fourmomenta_to_collider,
+)
+from lomnilearned.diffusion import network_wrapper
+from lomnilearned.network import LOmniLearned, LGATrBody
+
+
+def make_physical_batch(batch=3, npart=8, seed=0, mass=0.3):
+    # E = sqrt(m^2 + |p|^2) keeps every particle timelike, so boosts can
+    # never produce negative energies
+    gen = torch.Generator().manual_seed(seed)
+    eta = 0.8 * torch.randn(batch, npart, generator=gen, dtype=torch.float64)
+    phi = torch.pi * (2 * torch.rand(batch, npart, generator=gen, dtype=torch.float64) - 1)
+    log_pt = 1.1 + 1.3 * torch.randn(batch, npart, generator=gen, dtype=torch.float64)
+    p_abs = torch.exp(log_pt) * torch.cosh(eta)
+    log_energy = 0.5 * torch.log(mass**2 + p_abs**2)
+    x = torch.stack([eta, phi, log_pt, log_energy], dim=-1)
+    x[:, -2:, :] = 0.0
+    return x
+
+
+def lorentz_boost(rapidity=0.3, direction=(0.3, -0.5, 0.8)):
+    n = torch.tensor(direction, dtype=torch.float64)
+    n = n / n.norm()
+    ch = torch.cosh(torch.tensor(rapidity, dtype=torch.float64))
+    sh = torch.sinh(torch.tensor(rapidity, dtype=torch.float64))
+    boost = torch.eye(4, dtype=torch.float64)
+    boost[0, 0] = ch
+    boost[0, 1:] = -sh * n
+    boost[1:, 0] = -sh * n
+    boost[1:, 1:] = torch.eye(3, dtype=torch.float64) + (ch - 1) * torch.outer(n, n)
+    return boost
+
+
+def boost_collider(x, boost):
+    return fourmomenta_to_collider(collider_to_fourmomenta(x) @ boost.T)
+
+
+def make_body(spurion_scale):
+    torch.manual_seed(0)
+    return (
+        LGATrBody(
+            input_dim=4,
+            base_dim=16,
+            num_transformers=1,
+            num_heads=2,
+            num_tokens=2,
+            mlp_drop=0.0,
+            spurion_scale=spurion_scale,
+        )
+        .double()
+        .eval()
+    )
+
+
+def make_classifier(spurion_scale):
+    torch.manual_seed(0)
+    return (
+        LOmniLearned(
+            input_dim=4,
+            mode="classifier",
+            num_classes=3,
+            base_dim=16,
+            num_transformers=1,
+            num_transformers_head=1,
+            num_tokens=2,
+            num_heads=2,
+            spurion_scale=spurion_scale,
+        )
+        .double()
+        .eval()
+    )
+
+
+def test_body_scalars_invariant_under_boosts():
+    body = make_body(spurion_scale=0.0)
+    p4 = collider_to_fourmomenta(make_physical_batch())
+    boost = lorentz_boost()
+    _, s, _, _ = body(p4)
+    _, s_boosted, _, _ = body(p4 @ boost.T)
+    torch.testing.assert_close(s_boosted, s, atol=1e-9, rtol=1e-9)
+
+
+def test_body_vector_outputs_covariant_under_boosts():
+    body = make_body(spurion_scale=0.0)
+    p4 = collider_to_fourmomenta(make_physical_batch())
+    boost = lorentz_boost()
+    mv, _, _, _ = body(p4)
+    mv_boosted, _, _, _ = body(p4 @ boost.T)
+    v = extract_vector(mv).squeeze(-2)
+    v_boosted = extract_vector(mv_boosted).squeeze(-2)
+    torch.testing.assert_close(v_boosted, v @ boost.T, atol=1e-9, rtol=1e-9)
+
+
+def test_classifier_logits_invariant_under_boosts():
+    model = make_classifier(spurion_scale=0.0)
+    x = make_physical_batch()
+    y = torch.randint(0, 3, (x.shape[0],))
+    boost = lorentz_boost()
+    torch.testing.assert_close(
+        model(boost_collider(x, boost), y)["y_pred"],
+        model(x, y)["y_pred"],
+        atol=1e-8,
+        rtol=1e-8,
+    )
+
+
+def test_spurions_break_boost_invariance():
+    # sanity check that the invariance tests are not vacuous: with the
+    # symmetry-breaking spurions at full scale, boosts must move the logits
+    model = make_classifier(spurion_scale=1.0)
+    x = make_physical_batch()
+    y = torch.randint(0, 3, (x.shape[0],))
+    boost = lorentz_boost(rapidity=1.0)
+    diff = model(boost_collider(x, boost), y)["y_pred"] - model(x, y)["y_pred"]
+    # an untrained net couples only weakly to the spurion channels, so the
+    # break signal is small — but still orders of magnitude above the ~1e-9
+    # numerical noise the invariance tests run at
+    assert diff.abs().max() > 1e-6
+
+
+def test_generator_scalar_velocities_invariant_under_boosts():
+    torch.manual_seed(0)
+    model = (
+        LOmniLearned(
+            input_dim=4,
+            mode="generator",
+            conditional=True,
+            cond_dim=3,
+            num_classes=2,
+            base_dim=16,
+            num_transformers=1,
+            num_transformers_head=1,
+            num_tokens=2,
+            num_heads=2,
+            spurion_scale=0.0,
+        )
+        .double()
+        .eval()
+    )
+    z = make_physical_batch()  # a fixed diffusion state in collider space
+    y = torch.randint(0, 2, (z.shape[0],))
+    cond = torch.rand(z.shape[0], 3, dtype=torch.float64)
+    time = torch.full((z.shape[0],), 0.5, dtype=torch.float64)
+    boost = lorentz_boost()
+
+    v = network_wrapper(model, z, cond, None, None, y, time)
+    v_boosted = network_wrapper(model, boost_collider(z, boost), cond, None, None, y, time)
+
+    # the log pT / log E velocity components come from the invariant scalar
+    # output channels, so they must not move under a boost of the input state
+    torch.testing.assert_close(
+        v_boosted[..., SCALAR_DIMS], v[..., SCALAR_DIMS], atol=1e-8, rtol=1e-8
+    )

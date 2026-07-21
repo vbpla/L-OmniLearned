@@ -1,0 +1,160 @@
+import torch
+
+from lomnilearned.coords import collider_to_fourmomenta
+from lomnilearned.network import LOmniLearned, LGATrBody
+
+
+def make_batch(batch=3, npart=10, seed=0):
+    gen = torch.Generator().manual_seed(seed)
+    x = torch.stack(
+        [
+            0.8 * torch.randn(batch, npart, generator=gen),  # eta
+            torch.pi * (2 * torch.rand(batch, npart, generator=gen) - 1),  # phi
+            1.1 + 1.3 * torch.randn(batch, npart, generator=gen),  # log pT
+            1.4 + 1.3 * torch.randn(batch, npart, generator=gen),  # log E
+        ],
+        dim=-1,
+    )
+    x[:, -3:, :] = 0.0
+    return x
+
+
+def make_body(**kwargs):
+    torch.manual_seed(0)
+    return LGATrBody(
+        input_dim=4,
+        base_dim=16,
+        num_transformers=1,
+        num_heads=2,
+        num_tokens=2,
+        mlp_drop=0.0,
+        **kwargs,
+    ).eval()
+
+
+def test_body_output_is_dense_and_ordered():
+    body = make_body()
+    mv, s, mask, roles = body(collider_to_fourmomenta(make_batch()))
+    n_items = roles["tokens"] + roles["spurions"] + roles["particles"]
+    assert roles == {"tokens": 2, "spurions": body.num_add, "particles": 10}
+    assert mv.shape == (3, n_items, 1, 16)
+    assert s.shape == (3, n_items, 16)
+    assert torch.isfinite(mv).all() and torch.isfinite(s).all()
+    # padded particles are re-zeroed in both streams, tokens/spurions are live
+    assert torch.all(mv[:, -3:] == 0) and torch.all(s[:, -3:] == 0)
+    assert torch.all(~mask[:, -3:])
+    assert torch.all(s[:, : 2 + body.num_add].abs().sum(-1) > 0)
+
+
+def test_body_invariant_under_beam_axis_rotations():
+    body = make_body()
+    x = make_batch()
+    valid = x[..., 2] != 0
+
+    x_rot = x.clone()
+    phi = x_rot[..., 1] + 1.234
+    x_rot[..., 1] = torch.where(
+        valid, (phi + torch.pi) % (2 * torch.pi) - torch.pi, x_rot[..., 1]
+    )
+
+    # the scalar stream is Lorentz-invariant, and both spurions (xy-plane
+    # bivector, time vector) respect rotations about the beam axis
+    torch.testing.assert_close(
+        body(collider_to_fourmomenta(x))[1],
+        body(collider_to_fourmomenta(x_rot))[1],
+        atol=1e-4,
+        rtol=1e-4,
+    )
+
+
+def test_classifier_forward():
+    torch.manual_seed(0)
+    model = LOmniLearned(
+        input_dim=4,
+        mode="classifier",
+        num_classes=5,
+        base_dim=16,
+        num_transformers=1,
+        num_transformers_head=1,
+        num_tokens=2,
+        num_heads=2,
+    ).eval()
+    x = make_batch()
+    y = torch.randint(0, 5, (x.shape[0],))
+    outputs = model(x, y)
+    assert outputs["y_pred"].shape == (3, 5)
+    assert torch.isfinite(outputs["y_pred"]).all()
+
+
+def test_classifier_logits_unchanged_by_extra_padding():
+    torch.manual_seed(0)
+    model = LOmniLearned(
+        input_dim=4,
+        mode="classifier",
+        num_classes=3,
+        base_dim=16,
+        num_transformers=1,
+        num_transformers_head=1,
+        num_tokens=2,
+        num_heads=2,
+    ).eval()
+    x = make_batch()
+    y = torch.randint(0, 3, (x.shape[0],))
+    x_padded = torch.cat([x, torch.zeros(x.shape[0], 5, 4)], dim=1)
+
+    # padded K/V items are excluded by the cross-attention mask, so appending
+    # empty particle slots must not move the logits at all
+    torch.testing.assert_close(
+        model(x, y)["y_pred"], model(x_padded, y)["y_pred"], atol=1e-6, rtol=1e-6
+    )
+
+
+def test_pretrain_mode_runs_both_heads():
+    torch.manual_seed(0)
+    model = LOmniLearned(
+        input_dim=4,
+        mode="pretrain",
+        conditional=True,
+        cond_dim=3,
+        num_classes=4,
+        base_dim=16,
+        num_transformers=1,
+        num_transformers_head=1,
+        num_tokens=2,
+        num_heads=2,
+    ).eval()
+    x = make_batch()
+    y = torch.randint(0, 4, (x.shape[0],))
+    cond = torch.rand(x.shape[0], 3)
+    outputs = model(x, y, cond=cond)
+    assert outputs["y_pred"].shape == (3, 4)
+    assert outputs["z_pred"].shape == x.shape
+    assert torch.isfinite(outputs["y_pred"]).all()
+    assert torch.isfinite(outputs["z_pred"]).all()
+
+
+def test_classifier_logits_invariant_under_rotations():
+    torch.manual_seed(0)
+    model = LOmniLearned(
+        input_dim=4,
+        mode="classifier",
+        num_classes=2,
+        base_dim=16,
+        num_transformers=1,
+        num_transformers_head=1,
+        num_tokens=2,
+        num_heads=2,
+    ).eval()
+    x = make_batch()
+    y = torch.randint(0, 2, (x.shape[0],))
+    valid = x[..., 2] != 0
+
+    x_rot = x.clone()
+    phi = x_rot[..., 1] + 0.777
+    x_rot[..., 1] = torch.where(
+        valid, (phi + torch.pi) % (2 * torch.pi) - torch.pi, x_rot[..., 1]
+    )
+
+    torch.testing.assert_close(
+        model(x, y)["y_pred"], model(x_rot, y)["y_pred"], atol=1e-4, rtol=1e-4
+    )

@@ -1,7 +1,11 @@
 import pytest
 import torch
 
-from lomnilearned.coords import collider_to_fourmomenta, fourmomenta_to_collider
+from lomnilearned.coords import (
+    collider_to_fourmomenta,
+    fourmomenta_to_collider,
+    velocity_fourmomenta_to_collider,
+)
 
 
 def make_kinematics(batch=3, npart=17, seed=0):
@@ -121,6 +125,25 @@ def test_inverse_padded_and_unphysical_are_finite():
     x = fourmomenta_to_collider(p4)
     assert torch.isfinite(x).all()
     assert torch.all(x[:, -5:, :] == 0)
+
+
+def test_velocity_jacobian_matches_finite_differences():
+    x = make_kinematics()
+    p4 = collider_to_fourmomenta(x).double()
+    valid = p4[..., 0] != 0
+    v = torch.randn(p4.shape, dtype=torch.float64, generator=torch.Generator().manual_seed(1))
+    v = v * valid.unsqueeze(-1)
+
+    analytic = velocity_fourmomenta_to_collider(v, p4)
+    h = 1e-6
+    numeric = (
+        fourmomenta_to_collider(p4 + h * v) - fourmomenta_to_collider(p4 - h * v)
+    ) / (2 * h)
+
+    # avoid the phi branch cut, where the finite difference wraps by 2 pi
+    safe = valid & (x[..., 1].abs() < 3.0)
+    torch.testing.assert_close(analytic[safe], numeric[safe], atol=1e-5, rtol=1e-5)
+    assert torch.all(analytic[~valid] == 0)
 
 
 def test_inverse_explicit_mask():
