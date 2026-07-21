@@ -2,3 +2,4 @@ dist/
 src/lomnilearned/_version.py
 __pycache__/
 EQUIVARIANT_PLAN.md
+ARCHITECTURE.md
