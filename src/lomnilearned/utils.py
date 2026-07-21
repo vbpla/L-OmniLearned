@@ -174,6 +174,28 @@ def save_checkpoint(
     )
 
 
+def filter_partial_model(state, model_state, is_main_node=False):
+    # Fine-tune filter: drop the task readout layers (keys starting with
+    # "out.", e.g. the classifier logits) and any shape-mismatched entries.
+    # Must not use a substring match: lgatr modules are full of "linear_out."
+    # keys that have to survive.
+    filtered_state = {}
+    for k, v in state.items():
+        if k.startswith("out."):
+            if is_main_node:
+                print(f"Skipping {k}: explicitly excluded from loading")
+            continue
+
+        if k in model_state and model_state[k].shape == v.shape:
+            filtered_state[k] = v
+        else:
+            if is_main_node:
+                print(
+                    f"Skipping {k}: shape mismatch (checkpoint: {v.shape}, model: {model_state[k].shape if k in model_state else 'missing'})"
+                )
+    return filtered_state
+
+
 def restore_checkpoint(
     model,
     checkpoint_dir,
@@ -233,24 +255,6 @@ def restore_checkpoint(
         best_loss = checkpoint["loss"]
 
     else:
-
-        def filter_partial_model(state, model_state, is_main_node=False):
-            filtered_state = {}
-            for k, v in state.items():
-                if "out." in k:
-                    if is_main_node:
-                        print(f"Skipping {k}: explicitly excluded from loading")
-                    continue
-
-                if k in model_state and model_state[k].shape == v.shape:
-                    filtered_state[k] = v
-                else:
-                    if is_main_node:
-                        print(
-                            f"Skipping {k}: shape mismatch (checkpoint: {v.shape}, model: {model_state[k].shape if k in model_state else 'missing'})"
-                        )
-            return filtered_state
-
         if base_model.body is not None and "body" in checkpoint:
             filtered_state = filter_partial_model(
                 checkpoint["body"], base_model.body.state_dict(), is_main_node
