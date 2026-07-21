@@ -3,6 +3,8 @@ import torch.nn as nn
 import numpy as np
 from torchdiffeq import odeint
 
+from lomnilearned.coords import collider_to_fourmomenta, fourmomenta_to_collider
+
 
 class MPFourier(nn.Module):
     def __init__(self, num_channels, bandwidth=1):
@@ -43,8 +45,13 @@ def get_ad_eps(x, mask):
 
 
 def perturb(x, time):
+    # x arrives in collider features; the diffusion runs in (E, px, py, pz),
+    # with the fitted collider noise pushed forward through the same map so
+    # the base distribution stays physical.
     mask = x[:, :, 2:3] != 0
     eps = get_ad_eps(x, mask)
+    x = collider_to_fourmomenta(x, mask)
+    eps = collider_to_fourmomenta(eps, mask)
     logsnr, alpha, sigma = get_logsnr_alpha_sigma(time)
     z = alpha * x + sigma * eps
     return z, eps - x, torch.ones_like(x)
@@ -76,12 +83,14 @@ def generate(
     mask = torch.tile(
         torch.arange(max_part).to(device), (nparts.shape[0], 1)
     ) < torch.tile(nparts, (1, max_part))
+    mask = mask.float().unsqueeze(-1)
 
-    x_0 = get_ad_eps(x, mask.float().unsqueeze(-1))
+    # Integrate in (E, px, py, pz); noise pushed forward as in perturb
+    x_0 = collider_to_fourmomenta(get_ad_eps(x, mask), mask)
 
     def ode_wrapper(t, x_t):
         time = t * torch.ones((nsample,)).to(device)
-        x_t = x_t * mask.float().unsqueeze(-1)
+        x_t = x_t * mask
         v = network_wrapper(model, x_t, cond, pid, add_info, y, time)
         return v
 
@@ -91,4 +100,5 @@ def generate(
         t=torch.tensor(np.linspace(1, 0, nsteps)).to(device, dtype=x_0.dtype),
         method="midpoint",
     )
-    return x_t[-1]
+    # Downstream writers always consume collider features
+    return fourmomenta_to_collider(x_t[-1], mask)
