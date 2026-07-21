@@ -353,14 +353,15 @@ def ddp_setup():
         rank: Unique identifixer of each process
         world_size: Total number of processes
     """
+    backend = "nccl" if torch.cuda.is_available() else "gloo"
     if "MASTER_ADDR" not in os.environ:
         os.environ["MASTER_ADDR"] = "localhost"
         os.environ["MASTER_PORT"] = "2900"
         os.environ["RANK"] = "0"
-        init_process_group(rank=0, world_size=1)
+        init_process_group(backend=backend, rank=0, world_size=1)
         rank = local_rank = 0
     else:
-        init_process_group(init_method="env://")
+        init_process_group(backend=backend, init_method="env://")
         # overwrite variables with correct values from env
         local_rank = int(os.environ["LOCAL_RANK"])
         rank = get_rank()

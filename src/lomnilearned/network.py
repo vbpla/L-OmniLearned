@@ -1,7 +1,13 @@
 import torch
 import torch.nn as nn
 
-from lgatr import ConditionalLGATr, LGATr, extract_vector, get_num_spurions
+from lgatr import (
+    ConditionalLGATr,
+    LGATr,
+    extract_scalar,
+    extract_vector,
+    get_num_spurions,
+)
 
 from lomnilearned.layers import (
     MLP,
@@ -188,25 +194,29 @@ class LGATrClassifier(nn.Module):
             dropout_prob=mlp_drop if mlp_drop > 0 else None,
         )
 
+        # Readout width: scalar stream + the mv grade-0 scalar, per token. The
+        # mv output must feed the loss, or DDP flags its params as unused
+        readout_channels = (hidden_s_channels + 1) * self.num_tokens
         self.fc = MLP(
-            hidden_s_channels * self.num_tokens,
-            int(mlp_ratio * self.num_tokens * hidden_s_channels),
+            readout_channels,
+            int(mlp_ratio * readout_channels),
             act_layer=act_layer,
             drop=mlp_drop,
             norm_layer=norm_layer,
         )
 
-        self.out = nn.Linear(self.num_tokens * hidden_s_channels, num_classes)
+        self.out = nn.Linear(readout_channels, num_classes)
 
     def forward(self, mv, s, mask, roles):
         num_tokens = roles["tokens"]
-        _, out_s = self.net(
+        out_mv, out_s = self.net(
             mv[:, :num_tokens],
             mv[:, num_tokens:],
             scalars=s[:, :num_tokens],
             scalars_condition=s[:, num_tokens:],
             crossattn_kwargs=attn_mask_kwargs(mask[:, num_tokens:]),
         )
+        out_s = torch.cat([out_s, extract_scalar(out_mv).squeeze(-1)], dim=-1)
         x = self.fc(out_s.reshape(out_s.shape[0], -1))
         return self.out(x)
 
