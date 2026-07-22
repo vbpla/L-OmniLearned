@@ -20,10 +20,11 @@ def make_batch(batch=3, npart=12, seed=0):
     return x
 
 
-def make_tiny_model(mode="generator"):
+def make_tiny_model(mode="generator", network="lgatr"):
     torch.manual_seed(0)
     return LOmniLearned(
         input_dim=4,
+        network=network,
         conditional=True,
         cond_dim=3,
         mode=mode,
@@ -57,8 +58,9 @@ def test_perturb_padded_slots_stay_zero():
     assert torch.isfinite(z).all() and torch.isfinite(v).all()
 
 
-def test_forward_runs_and_backprops():
-    model = make_tiny_model()
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_forward_runs_and_backprops(network):
+    model = make_tiny_model(network=network)
     x = make_batch()
     y = torch.randint(0, 2, (x.shape[0],))
     cond = torch.rand(x.shape[0], 3)
@@ -72,8 +74,9 @@ def test_forward_runs_and_backprops():
     assert grads and all(torch.isfinite(g).all() for g in grads)
 
 
-def test_generate_returns_collider_features():
-    model = make_tiny_model()
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_generate_returns_collider_features(network):
+    model = make_tiny_model(network=network)
     batch, npart = 2, 8
     y = torch.randint(0, 2, (batch,))
     cond = torch.rand(batch, 3)

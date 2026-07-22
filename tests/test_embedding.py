@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from lomnilearned.coords import collider_to_fourmomenta
@@ -27,7 +28,10 @@ def make_batch(batch=3, npart=10, seed=0):
     return collider_to_fourmomenta(x, x[..., 2:3] != 0)
 
 
-def test_embed_jets_shapes_and_roles():
+@pytest.mark.parametrize(
+    "slim,beam,n_spurions,mv_dim", [(False, "xyplane", 2, 16), (True, "lightlike", 3, 4)]
+)
+def test_embed_jets_shapes_and_roles(slim, beam, n_spurions, mv_dim):
     x = make_batch()
     pid = torch.randint(1, 9, x.shape[:2])
     pid[x[..., 0] == 0] = 0
@@ -43,10 +47,12 @@ def test_embed_jets_shapes_and_roles():
         add_info=add_info,
         cond=cond,
         time_embed=time_embed,
+        beam_spurion=beam,
+        slim=slim,
     )
     n_items = roles["tokens"] + roles["spurions"] + roles["particles"]
-    assert roles == {"tokens": 4, "spurions": 2, "particles": 10}
-    assert mv.shape == (3, n_items, 1, 16)
+    assert roles == {"tokens": 4, "spurions": n_spurions, "particles": 10}
+    assert mv.shape == (3, n_items, 1, mv_dim)
     # scalar width: 9 (pid) + 2 (add) + 3 (cond) + 5 (time) + 4 (token ids)
     assert s.shape == (3, n_items, 23)
     assert mask.shape == (3, n_items, 1) and mask.dtype == torch.bool
@@ -62,10 +68,13 @@ def test_particles_carry_scaled_fourmomenta():
     assert torch.all(particles[..., 0, 5:] == 0)
 
 
-def test_padded_particles_stay_zero_and_masked():
+@pytest.mark.parametrize("slim,beam", [(False, "xyplane"), (True, "lightlike")])
+def test_padded_particles_stay_zero_and_masked(slim, beam):
     x = make_batch()
     cond = torch.rand(x.shape[0], 3)
-    mv, s, mask, roles = embed_jets(x, x[..., 0:1] != 0, cond=cond)
+    mv, s, mask, roles = embed_jets(
+        x, x[..., 0:1] != 0, cond=cond, beam_spurion=beam, slim=slim
+    )
     start = roles["tokens"] + roles["spurions"]
     assert torch.all(mv[:, start:][:, -3:] == 0)
     # broadcast globals must not leak into padded slots
@@ -86,9 +95,25 @@ def test_spurions_are_unscaled_references():
     assert torch.all(s[:, roles["tokens"] : roles["tokens"] + roles["spurions"]] == 0)
 
 
-def test_global_tokens_have_zero_mv_and_one_hot_ids():
+def test_slim_spurions_are_scaled_four_vectors():
     x = make_batch()
-    mv, s, _, roles = embed_jets(x, x[..., 0:1] != 0, num_tokens=3)
+    mv, s, _, roles = embed_jets(
+        x, x[..., 0:1] != 0, beam_spurion="lightlike", spurion_scale=2.0, slim=True
+    )
+    spurions = mv[:, roles["tokens"] : roles["tokens"] + roles["spurions"], 0]
+    expected = 2.0 * torch.tensor(
+        [[1.0, 0, 0, 1], [1.0, 0, 0, -1], [1.0, 0, 0, 0]]  # beams +/-z, time
+    )
+    torch.testing.assert_close(spurions, expected.expand(x.shape[0], 3, 4))
+    assert torch.all(s[:, roles["tokens"] : roles["tokens"] + roles["spurions"]] == 0)
+
+
+@pytest.mark.parametrize("slim,beam", [(False, "xyplane"), (True, "lightlike")])
+def test_global_tokens_have_zero_mv_and_one_hot_ids(slim, beam):
+    x = make_batch()
+    mv, s, _, roles = embed_jets(
+        x, x[..., 0:1] != 0, num_tokens=3, beam_spurion=beam, slim=slim
+    )
     assert torch.all(mv[:, : roles["tokens"]] == 0)
     ids = s[:, : roles["tokens"], -3:]
     torch.testing.assert_close(
@@ -150,3 +175,21 @@ def test_momentum_scale_parameter():
     mv, _, _, roles = embed_jets(x, x[..., 0:1] != 0, num_tokens=1, momentum_scale=1.0)
     start = roles["tokens"] + roles["spurions"]
     torch.testing.assert_close(mv[:, start:, 0, 1:5], x)
+
+
+def test_slim_embedding_uses_four_vectors():
+    x = make_batch()
+    mv, s, mask, roles = embed_jets(
+        x, x[..., 0:1] != 0, num_tokens=2, beam_spurion="lightlike", slim=True
+    )
+    assert roles["spurions"] == 3  # two lightlike beams + time
+    n_items = roles["tokens"] + roles["spurions"] + roles["particles"]
+    assert mv.shape == (3, n_items, 1, 4)
+    start = roles["tokens"] + roles["spurions"]
+    torch.testing.assert_close(mv[:, start:, 0, :], x / MOMENTUM_SCALE)
+
+
+def test_slim_rejects_xyplane():
+    x = make_batch()
+    with pytest.raises(ValueError, match="bivector"):
+        embed_jets(x, x[..., 0:1] != 0, beam_spurion="xyplane", slim=True)

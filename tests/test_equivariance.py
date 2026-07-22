@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from lgatr import extract_vector
@@ -47,11 +48,12 @@ def boost_collider(x, boost):
     return fourmomenta_to_collider(p4 @ boost.T, p4[..., 0:1] != 0)
 
 
-def make_body(spurion_scale):
+def make_body(spurion_scale, network="lgatr"):
     torch.manual_seed(0)
     return (
         LGATrBody(
             input_dim=4,
+            network=network,
             hidden_s_channels=16,
             num_transformers=1,
             num_heads=2,
@@ -64,11 +66,12 @@ def make_body(spurion_scale):
     )
 
 
-def make_classifier(spurion_scale):
+def make_classifier(spurion_scale, network="lgatr"):
     torch.manual_seed(0)
     return (
         LOmniLearned(
             input_dim=4,
+            network=network,
             mode="classifier",
             num_classes=3,
             hidden_s_channels=16,
@@ -83,8 +86,9 @@ def make_classifier(spurion_scale):
     )
 
 
-def test_body_scalars_invariant_under_boosts():
-    body = make_body(spurion_scale=0.0)
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_body_scalars_invariant_under_boosts(network):
+    body = make_body(spurion_scale=0.0, network=network)
     p4 = to_p4(make_physical_batch())
     boost = lorentz_boost()
     mask = p4[..., 0:1] != 0
@@ -93,20 +97,22 @@ def test_body_scalars_invariant_under_boosts():
     torch.testing.assert_close(s_boosted, s, atol=1e-9, rtol=1e-9)
 
 
-def test_body_vector_outputs_covariant_under_boosts():
-    body = make_body(spurion_scale=0.0)
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_body_vector_outputs_covariant_under_boosts(network):
+    body = make_body(spurion_scale=0.0, network=network)
     p4 = to_p4(make_physical_batch())
     boost = lorentz_boost()
     mask = p4[..., 0:1] != 0
     mv, _, _, _ = body(p4, mask)
     mv_boosted, _, _, _ = body(p4 @ boost.T, mask)
-    v = extract_vector(mv).squeeze(-2)
-    v_boosted = extract_vector(mv_boosted).squeeze(-2)
+    v = mv if network == "lgatr_slim" else extract_vector(mv)
+    v_boosted = mv_boosted if network == "lgatr_slim" else extract_vector(mv_boosted)
     torch.testing.assert_close(v_boosted, v @ boost.T, atol=1e-9, rtol=1e-9)
 
 
-def test_classifier_logits_invariant_under_boosts():
-    model = make_classifier(spurion_scale=0.0)
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_classifier_logits_invariant_under_boosts(network):
+    model = make_classifier(spurion_scale=0.0, network=network)
     x = make_physical_batch()
     y = torch.randint(0, 3, (x.shape[0],))
     boost = lorentz_boost()
@@ -118,10 +124,11 @@ def test_classifier_logits_invariant_under_boosts():
     )
 
 
-def test_spurions_break_boost_invariance():
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_spurions_break_boost_invariance(network):
     # sanity check that the invariance tests are not vacuous: with the
     # symmetry-breaking spurions at full scale, boosts must move the logits
-    model = make_classifier(spurion_scale=1.0)
+    model = make_classifier(spurion_scale=1.0, network=network)
     x = make_physical_batch()
     y = torch.randint(0, 3, (x.shape[0],))
     boost = lorentz_boost(rapidity=1.0)
@@ -132,11 +139,13 @@ def test_spurions_break_boost_invariance():
     assert diff.abs().max() > 1e-6
 
 
-def test_generator_scalar_velocities_invariant_under_boosts():
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_generator_scalar_velocities_invariant_under_boosts(network):
     torch.manual_seed(0)
     model = (
         LOmniLearned(
             input_dim=4,
+            network=network,
             mode="generator",
             conditional=True,
             cond_dim=3,

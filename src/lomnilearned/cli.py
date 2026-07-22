@@ -50,9 +50,12 @@ def train(
     mode: str = typer.Option(
         "classifier", help="Task to run: classifier, generator, pretrain"
     ),
+    network: str = typer.Option("lgatr", help="Network variant: lgatr or lgatr_slim"),
     time_embed_dim: int = typer.Option(8, help="Fourier time-embedding width (generator/pretrain)"),
     beam_spurion: str = typer.Option(
-        "xyplane", help="Beam spurion type: xyplane, lightlike, spacelike, timelike, or none"
+        "auto",
+        help="Beam spurion type: xyplane, lightlike, spacelike, timelike, or none; "
+        "auto resolves to xyplane (lgatr) or lightlike (lgatr_slim)",
     ),
     add_time_spurion: bool = typer.Option(True, help="Include the time-direction spurion"),
     beam_mirror: bool = typer.Option(True, help="Include the mirrored (-z) beam spurion"),
@@ -127,6 +130,7 @@ def train(
         beam_mirror,
         spurion_scale,
         momentum_scale,
+        network,
     )
 
 
@@ -165,9 +169,12 @@ def evaluate(
     mode: str = typer.Option(
         "classifier", help="Task to run: classifier, generator, pretrain"
     ),
+    network: str = typer.Option("lgatr", help="Network variant: lgatr or lgatr_slim"),
     time_embed_dim: int = typer.Option(8, help="Fourier time-embedding width (generator/pretrain)"),
     beam_spurion: str = typer.Option(
-        "xyplane", help="Beam spurion type: xyplane, lightlike, spacelike, timelike, or none"
+        "auto",
+        help="Beam spurion type: xyplane, lightlike, spacelike, timelike, or none; "
+        "auto resolves to xyplane (lgatr) or lightlike (lgatr_slim)",
     ),
     add_time_spurion: bool = typer.Option(True, help="Include the time-direction spurion"),
     beam_mirror: bool = typer.Option(True, help="Include the mirrored (-z) beam spurion"),
@@ -206,6 +213,7 @@ def evaluate(
         beam_mirror,
         spurion_scale,
         momentum_scale,
+        network,
     )
 
 

@@ -4,10 +4,12 @@ import torch.nn as nn
 from lgatr import (
     ConditionalLGATr,
     LGATr,
+    LGATrSlim,
     extract_scalar,
     extract_vector,
     get_num_spurions,
 )
+from lgatr.nets.conditional_lgatr_slim import ConditionalLGATrSlim
 
 from lomnilearned.layers import (
     MLP,
@@ -33,6 +35,31 @@ def attn_mask_kwargs(mask):
     return {"attn_mask": mask[:, None, None, :]}
 
 
+class _ConditionalLGATrSlim(ConditionalLGATrSlim):
+    # Upstream (lgatr 1.4.3) forward drops crossattn_kwargs and mis-splats
+    # attn_kwargs, so the condition padding mask never reaches the blocks
+    def forward(
+        self,
+        vectors,
+        vectors_condition,
+        scalars,
+        scalars_condition,
+        attn_kwargs=None,
+        crossattn_kwargs=None,
+    ):
+        h_v, h_s = self.linear_in(vectors, scalars)
+        for block in self.blocks:
+            h_v, h_s = block(
+                vectors=h_v,
+                scalars=h_s,
+                vectors_condition=vectors_condition,
+                scalars_condition=scalars_condition,
+                attn_kwargs=attn_kwargs,
+                crossattn_kwargs=crossattn_kwargs,
+            )
+        return self.linear_out(h_v, h_s)
+
+
 class LOmniLearned(nn.Module):
     def __init__(
         self,
@@ -44,6 +71,7 @@ class LOmniLearned(nn.Module):
         add_info=False,
         add_dim=4,
         mode="classifier",
+        network="lgatr",
         num_classes=2,
         hidden_mv_channels=16,
         hidden_s_channels=32,
@@ -57,7 +85,7 @@ class LOmniLearned(nn.Module):
         mlp_drop=0.0,
         feature_drop=0.0,
         time_embed_dim=8,
-        beam_spurion="xyplane",
+        beam_spurion="auto",
         add_time_spurion=True,
         beam_mirror=True,
         spurion_scale=1.0,
@@ -71,9 +99,12 @@ class LOmniLearned(nn.Module):
             "pretrain",
         ]:
             raise ValueError(f"Mode '{self.mode}' not supported.")
+        if network not in ["lgatr", "lgatr_slim"]:
+            raise ValueError(f"Network '{network}' not supported.")
 
         self.body = LGATrBody(
             input_dim,
+            network=network,
             hidden_s_channels=hidden_s_channels,
             hidden_mv_channels=hidden_mv_channels,
             num_transformers=num_transformers,
@@ -105,6 +136,7 @@ class LOmniLearned(nn.Module):
         use_generator = self.mode in ["generator", "pretrain"]
         if use_classifier:
             self.classifier = LGATrClassifier(
+                network=network,
                 hidden_s_channels=hidden_s_channels,
                 hidden_mv_channels=hidden_mv_channels,
                 num_transformers=num_transformers_head,
@@ -120,6 +152,7 @@ class LOmniLearned(nn.Module):
         if use_generator:
             self.generator = LGATrGenerator(
                 input_dim,
+                network=network,
                 hidden_s_channels=hidden_s_channels,
                 hidden_mv_channels=hidden_mv_channels,
                 num_transformers=num_transformers_head,
@@ -183,6 +216,7 @@ class LGATrClassifier(nn.Module):
 
     def __init__(
         self,
+        network="lgatr",
         hidden_s_channels=32,
         hidden_mv_channels=16,
         num_transformers=2,
@@ -196,22 +230,38 @@ class LGATrClassifier(nn.Module):
     ):
         super().__init__()
         self.num_tokens = num_tokens
+        self.slim = network == "lgatr_slim"
 
-        self.net = ConditionalLGATr(
-            num_blocks=num_transformers,
-            in_mv_channels=hidden_mv_channels,
-            condition_mv_channels=hidden_mv_channels,
-            out_mv_channels=1,
-            hidden_mv_channels=hidden_mv_channels,
-            in_s_channels=hidden_s_channels,
-            condition_s_channels=hidden_s_channels,
-            out_s_channels=hidden_s_channels,
-            hidden_s_channels=hidden_s_channels,
-            attention={"num_heads": num_heads},
-            crossattention={"num_heads": num_heads},
-            mlp={},
-            dropout_prob=mlp_drop if mlp_drop > 0 else None,
-        )
+        if self.slim:
+            self.net = _ConditionalLGATrSlim(
+                num_blocks=num_transformers,
+                in_v_channels=hidden_mv_channels,
+                condition_v_channels=hidden_mv_channels,
+                out_v_channels=1,
+                hidden_v_channels=hidden_mv_channels,
+                in_s_channels=hidden_s_channels,
+                condition_s_channels=hidden_s_channels,
+                out_s_channels=hidden_s_channels,
+                hidden_s_channels=hidden_s_channels,
+                num_heads=num_heads,
+                dropout_prob=mlp_drop if mlp_drop > 0 else None,
+            )
+        else:
+            self.net = ConditionalLGATr(
+                num_blocks=num_transformers,
+                in_mv_channels=hidden_mv_channels,
+                condition_mv_channels=hidden_mv_channels,
+                out_mv_channels=1,
+                hidden_mv_channels=hidden_mv_channels,
+                in_s_channels=hidden_s_channels,
+                condition_s_channels=hidden_s_channels,
+                out_s_channels=hidden_s_channels,
+                hidden_s_channels=hidden_s_channels,
+                attention={"num_heads": num_heads},
+                crossattention={"num_heads": num_heads},
+                mlp={},
+                dropout_prob=mlp_drop if mlp_drop > 0 else None,
+            )
 
         # Readout width: scalar stream + the mv grade-0 scalar, per token. The
         # mv output must feed the loss, or DDP flags its params as unused
@@ -235,7 +285,11 @@ class LGATrClassifier(nn.Module):
             scalars_condition=s[:, num_tokens:],
             crossattn_kwargs=attn_mask_kwargs(mask[:, num_tokens:]),
         )
-        out_s = torch.cat([out_s, extract_scalar(out_mv).squeeze(-1)], dim=-1)
+        if self.slim:
+            invariant = out_mv[..., 0] ** 2 - (out_mv[..., 1:] ** 2).sum(-1)
+        else:
+            invariant = extract_scalar(out_mv).squeeze(-1)
+        out_s = torch.cat([out_s, invariant], dim=-1)
         x = self.fc(out_s.reshape(out_s.shape[0], -1))
         return self.out(x)
 
@@ -251,6 +305,7 @@ class LGATrGenerator(nn.Module):
     def __init__(
         self,
         output_size,
+        network="lgatr",
         hidden_s_channels=32,
         hidden_mv_channels=16,
         num_transformers=2,
@@ -262,23 +317,37 @@ class LGATrGenerator(nn.Module):
         super().__init__()
         self.num_classes = num_classes
         self.skip_pid = skip_pid
+        self.slim = network == "lgatr_slim"
 
         in_s_channels = hidden_s_channels
         if not self.skip_pid:
             in_s_channels += num_classes
 
-        self.net = LGATr(
-            num_blocks=num_transformers,
-            in_mv_channels=hidden_mv_channels,
-            out_mv_channels=1,
-            hidden_mv_channels=hidden_mv_channels,
-            in_s_channels=in_s_channels,
-            out_s_channels=output_size,
-            hidden_s_channels=hidden_s_channels,
-            attention={"num_heads": num_heads},
-            mlp={},
-            dropout_prob=mlp_drop if mlp_drop > 0 else None,
-        )
+        if self.slim:
+            self.net = LGATrSlim(
+                num_blocks=num_transformers,
+                in_v_channels=hidden_mv_channels,
+                out_v_channels=1,
+                hidden_v_channels=hidden_mv_channels,
+                in_s_channels=in_s_channels,
+                out_s_channels=output_size,
+                hidden_s_channels=hidden_s_channels,
+                num_heads=num_heads,
+                dropout_prob=mlp_drop if mlp_drop > 0 else None,
+            )
+        else:
+            self.net = LGATr(
+                num_blocks=num_transformers,
+                in_mv_channels=hidden_mv_channels,
+                out_mv_channels=1,
+                hidden_mv_channels=hidden_mv_channels,
+                in_s_channels=in_s_channels,
+                out_s_channels=output_size,
+                hidden_s_channels=hidden_s_channels,
+                attention={"num_heads": num_heads},
+                mlp={},
+                dropout_prob=mlp_drop if mlp_drop > 0 else None,
+            )
 
     def forward(self, mv, s, mask, roles, y, fourmomenta):
         if not self.skip_pid and y is not None:
@@ -289,7 +358,10 @@ class LGATrGenerator(nn.Module):
 
         start = roles["tokens"] + roles["spurions"]
         particle_mask = mask[:, start:]
-        v_fourmomenta = extract_vector(mv_out[:, start:]).squeeze(-2)
+        if self.slim:
+            v_fourmomenta = mv_out[:, start:].squeeze(-2)
+        else:
+            v_fourmomenta = extract_vector(mv_out[:, start:]).squeeze(-2)
 
         v = velocity_fourmomenta_to_collider(
             v_fourmomenta, fourmomenta, particle_mask
@@ -302,6 +374,7 @@ class LGATrBody(nn.Module):
     def __init__(
         self,
         input_dim,
+        network="lgatr",
         hidden_s_channels=32,
         hidden_mv_channels=16,
         num_transformers=2,
@@ -317,7 +390,7 @@ class LGATrBody(nn.Module):
         add_dim=4,
         use_time=False,
         time_embed_dim=8,
-        beam_spurion="xyplane",
+        beam_spurion="auto",
         add_time_spurion=True,
         beam_mirror=True,
         spurion_scale=1.0,
@@ -331,6 +404,9 @@ class LGATrBody(nn.Module):
         self.pid_dim = pid_dim
         self.add_info = add_info
         self.num_tokens = num_tokens
+        self.slim = network == "lgatr_slim"
+        if beam_spurion == "auto":
+            beam_spurion = "lightlike" if self.slim else "xyplane"
         self.beam_spurion = None if beam_spurion == "none" else beam_spurion
         self.add_time_spurion = add_time_spurion
         self.beam_mirror = beam_mirror
@@ -358,18 +434,31 @@ class LGATrBody(nn.Module):
         if self.use_time:
             in_s_channels += time_embed_dim
 
-        self.net = LGATr(
-            num_blocks=num_transformers,
-            in_mv_channels=1,
-            out_mv_channels=hidden_mv_channels,
-            hidden_mv_channels=hidden_mv_channels,
-            in_s_channels=in_s_channels,
-            out_s_channels=hidden_s_channels,
-            hidden_s_channels=hidden_s_channels,
-            attention={"num_heads": num_heads},
-            mlp={},
-            dropout_prob=mlp_drop if mlp_drop > 0 else None,
-        )
+        if self.slim:
+            self.net = LGATrSlim(
+                num_blocks=num_transformers,
+                in_v_channels=1,
+                out_v_channels=hidden_mv_channels,
+                hidden_v_channels=hidden_mv_channels,
+                in_s_channels=in_s_channels,
+                out_s_channels=hidden_s_channels,
+                hidden_s_channels=hidden_s_channels,
+                num_heads=num_heads,
+                dropout_prob=mlp_drop if mlp_drop > 0 else None,
+            )
+        else:
+            self.net = LGATr(
+                num_blocks=num_transformers,
+                in_mv_channels=1,
+                out_mv_channels=hidden_mv_channels,
+                hidden_mv_channels=hidden_mv_channels,
+                in_s_channels=in_s_channels,
+                out_s_channels=hidden_s_channels,
+                hidden_s_channels=hidden_s_channels,
+                attention={"num_heads": num_heads},
+                mlp={},
+                dropout_prob=mlp_drop if mlp_drop > 0 else None,
+            )
 
     def forward(self, x, mask, cond=None, pid=None, add_info=None, time=None):
         # x arrives as 4-momenta (E, px, py, pz); see embed_jets
@@ -390,6 +479,7 @@ class LGATrBody(nn.Module):
             beam_mirror=self.beam_mirror,
             spurion_scale=self.spurion_scale,
             momentum_scale=self.momentum_scale,
+            slim=self.slim,
             feature_dropout=self.feature_dropout,
         )
         mv_out, s_out = self.net(mv, scalars=s, **attn_mask_kwargs(mask))

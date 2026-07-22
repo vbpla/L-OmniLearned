@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from lomnilearned.coords import collider_to_fourmomenta
@@ -51,8 +52,9 @@ def test_body_output_is_dense_and_ordered():
     assert torch.all(s[:, : 2 + body.num_add].abs().sum(-1) > 0)
 
 
-def test_body_invariant_under_beam_axis_rotations():
-    body = make_body()
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_body_invariant_under_beam_axis_rotations(network):
+    body = make_body(network=network)
     x = make_batch()
     valid = x[..., 2] != 0
 
@@ -72,10 +74,12 @@ def test_body_invariant_under_beam_axis_rotations():
     )
 
 
-def test_classifier_forward():
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_classifier_forward(network):
     torch.manual_seed(0)
     model = LOmniLearned(
         input_dim=4,
+        network=network,
         mode="classifier",
         num_classes=5,
         hidden_s_channels=16,
@@ -91,10 +95,12 @@ def test_classifier_forward():
     assert torch.isfinite(outputs["y_pred"]).all()
 
 
-def test_classifier_logits_unchanged_by_extra_padding():
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_classifier_logits_unchanged_by_extra_padding(network):
     torch.manual_seed(0)
     model = LOmniLearned(
         input_dim=4,
+        network=network,
         mode="classifier",
         num_classes=3,
         hidden_s_channels=16,
@@ -114,10 +120,12 @@ def test_classifier_logits_unchanged_by_extra_padding():
     )
 
 
-def test_pretrain_mode_runs_both_heads():
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_pretrain_mode_runs_both_heads(network):
     torch.manual_seed(0)
     model = LOmniLearned(
         input_dim=4,
+        network=network,
         mode="pretrain",
         conditional=True,
         cond_dim=3,
@@ -138,10 +146,12 @@ def test_pretrain_mode_runs_both_heads():
     assert torch.isfinite(outputs["z_pred"]).all()
 
 
-def test_classifier_logits_invariant_under_rotations():
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_classifier_logits_invariant_under_rotations(network):
     torch.manual_seed(0)
     model = LOmniLearned(
         input_dim=4,
+        network=network,
         mode="classifier",
         num_classes=2,
         hidden_s_channels=16,
@@ -180,3 +190,27 @@ def test_spurion_geometry_threads_through_the_body():
     # two lightlike beams + time reference
     assert body.num_add == 3
     assert roles["spurions"] == 3
+
+
+def test_slim_body_output_and_defaults():
+    body = make_body(network="lgatr_slim")
+    assert body.beam_spurion == "lightlike"
+    p4 = to_p4(make_batch())
+    mv, s, mask, roles = body(p4, p4[..., 0:1] != 0)
+    assert roles["spurions"] == 3
+    n_items = roles["tokens"] + roles["spurions"] + roles["particles"]
+    assert mv.shape == (3, n_items, 16, 4)
+    assert s.shape == (3, n_items, 16)
+    assert torch.all(mv[:, -3:] == 0) and torch.all(s[:, -3:] == 0)
+
+
+def test_rejects_unknown_network():
+    with pytest.raises(ValueError, match="not supported"):
+        LOmniLearned(input_dim=4, network="pet")
+
+
+@pytest.mark.parametrize("beamless", [None, "none"])
+def test_beamless_spurion_not_overridden_by_auto(beamless):
+    body = make_body(beam_spurion=beamless)
+    assert body.beam_spurion is None
+    assert body.num_add == 1  # time reference only

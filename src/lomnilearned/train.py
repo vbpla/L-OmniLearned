@@ -333,11 +333,12 @@ def run(
     num_workers: int = 16,
     clip_inputs: bool = False,
     time_embed_dim: int = 8,
-    beam_spurion: str = "xyplane",
+    beam_spurion: str = "auto",
     add_time_spurion: bool = True,
     beam_mirror: bool = True,
     spurion_scale: float = 1.0,
     momentum_scale: float = 20.0,
+    network: str = "lgatr",
 ):
     local_rank, rank, size = ddp_setup()
 
@@ -352,6 +353,7 @@ def run(
         add_info=use_add,
         add_dim=num_add,
         mode=mode,
+        network=network,
         num_classes=num_classes,
         mlp_drop=mlp_drop,
         feature_drop=feature_drop,

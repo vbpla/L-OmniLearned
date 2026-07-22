@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from lgatr import embed_vector, get_spurions
+from lgatr import embed_vector, extract_vector, get_spurions
 
 # fourmomenta are O(20 GeV); rescale so multivector inputs are O(1)
 # (the L-GATr paper's convention); spurions are added after the rescale
@@ -45,10 +45,16 @@ def add_spurions(
     add_time_spurion=True,
     beam_mirror=True,
     spurion_scale=1.0,
+    slim=False,
 ):
     # prepend the symmetry-breaking reference multivectors as extra items,
     # with zero scalar channels and always-valid mask
-    batch, _, channels, _ = mv.shape
+    if slim and beam_spurion == "xyplane":
+        raise ValueError(
+            "beam_spurion 'xyplane' is a bivector and cannot be represented "
+            "in lgatr_slim; use lightlike, spacelike, timelike, or none"
+        )
+    batch, _, channels, mv_dim = mv.shape
     spurions = (
         get_spurions(
             beam_spurion=beam_spurion,
@@ -59,9 +65,11 @@ def add_spurions(
         )
         * spurion_scale
     )
+    if slim:
+        spurions = extract_vector(spurions)
     num_spurions = spurions.shape[0]
-    spurions = spurions.view(1, num_spurions, 1, 16).expand(
-        batch, num_spurions, channels, 16
+    spurions = spurions.view(1, num_spurions, 1, mv_dim).expand(
+        batch, num_spurions, channels, mv_dim
     )
     mv = torch.cat([spurions, mv], dim=1)
     s = torch.cat([s.new_zeros(batch, num_spurions, s.shape[-1]), s], dim=1)
@@ -74,7 +82,7 @@ def add_spurions(
 def add_global_tokens(mv, s, mask, num_tokens):
     # prepend CLS tokens: zero multivector, identity via one-hot scalar ids widening every item
     batch, num_items, channels, _ = mv.shape
-    token_mv = mv.new_zeros(batch, num_tokens, channels, 16)
+    token_mv = mv.new_zeros(batch, num_tokens, channels, mv.shape[-1])
     token_id = torch.eye(num_tokens, device=s.device, dtype=s.dtype)
     token_s = torch.cat(
         [s.new_zeros(num_tokens, s.shape[-1]), token_id], dim=-1
@@ -100,6 +108,7 @@ def embed_jets(
     beam_mirror=True,
     spurion_scale=1.0,
     momentum_scale=MOMENTUM_SCALE,
+    slim=False,
     feature_dropout=None,
 ):
     """
@@ -119,7 +128,8 @@ def embed_jets(
     if mask.dim() == fourmomenta.dim() - 1:
         mask = mask.unsqueeze(-1)
 
-    mv = embed_vector(fourmomenta / momentum_scale).unsqueeze(-2)
+    scaled = fourmomenta / momentum_scale
+    mv = scaled.unsqueeze(-2) if slim else embed_vector(scaled).unsqueeze(-2)
 
     groups = []
     if pid is not None:
@@ -148,6 +158,7 @@ def embed_jets(
         add_time_spurion=add_time_spurion,
         beam_mirror=beam_mirror,
         spurion_scale=spurion_scale,
+        slim=slim,
     )
     mv, s, mask, num_tokens = add_global_tokens(mv, s, mask, num_tokens)
 
