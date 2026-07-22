@@ -20,11 +20,10 @@ class MPFourier(nn.Module):
         return x.unsqueeze(-1) * y.to(x.dtype)
 
 
-def get_logsnr_alpha_sigma(time, shift=1.0):
+def get_alpha_sigma(time):
     alpha = (1.0 - time)[:, None, None]
     sigma = time[:, None, None]
-    logsnr = -2 * torch.log(sigma / (alpha + 1e-6))
-    return logsnr, alpha, sigma
+    return alpha, sigma
 
 
 def get_ad_eps(x, mask):
@@ -48,7 +47,7 @@ def perturb(x, time, mask):
     # Trajectories are straight in collider space (the reference CFM's
     # coordinates_straight); the network sees 4-momenta only at its input
     eps = get_ad_eps(x, mask)
-    logsnr, alpha, sigma = get_logsnr_alpha_sigma(time)
+    alpha, sigma = get_alpha_sigma(time)
     z = alpha * x + sigma * eps
     return z, eps - x, torch.ones_like(x)
 
