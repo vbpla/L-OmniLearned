@@ -50,10 +50,37 @@ flow-matching velocity loss.
   and sampling smokes, and a float64 boost-equivariance harness
   (`spurion_scale=0`) verifying invariant logits/scalars and covariant vectors
   at ~1e-9.
-- **Fixes surfaced by training**: explicit `gloo`/`nccl` backend in
-  `ddp_setup`; fine-tune checkpoint filter no longer drops lgatr `linear_out.*`
-  weights; classifier readout consumes the head's mv output so DDP sees no
-  unused parameters.
+- **`lgatr_slim` network variant** (`--network {lgatr, lgatr_slim}`): raw
+  Lorentz 4-vector streams instead of 16-component multivectors (~7x fewer
+  parameters at the same size preset); lightlike beam spurions by default
+  (`xyplane` is a bivector and raises for slim); Minkowski-norm readout
+  invariant in the classifier. Includes `_ConditionalLGATrSlim`, a local
+  override of `ConditionalLGATrSlim.forward` from lgatr 1.4.3, which drops
+  `crossattn_kwargs` so the condition padding mask never reaches the blocks
+  (to be reported upstream, along with its missing top-level export).
+- **CLI exposure of the embedding/spurion knobs** on both `train` and
+  `evaluate`: `--network`, `--time-embed-dim`, `--beam-spurion`
+  (`auto` resolves per variant, `none` means time reference only),
+  `--add-time-spurion`, `--beam-mirror`, `--spurion-scale`,
+  `--momentum-scale`.
+- **Explicit validity masks**: derived exactly once per entry point and
+  threaded through `perturb`, the coordinate transforms, the body, and
+  `network_wrapper`; the transforms and `embed_jets` now require the mask
+  (no derive-if-None fallback), and the redundant per-step re-mask in the
+  ODE loop was removed.
+- **Fine-tune semantics**: the checkpoint filter takes exclusion prefixes —
+  `out.` (task readouts) everywhere plus `net.linear_out.` for the generator
+  head, so the velocity projection is reinitialized on fine-tune as in PET;
+  the boosted-LR new-layer set is `classifier.out`, `generator`, and
+  `body.net.linear_in` (the input layer whose scalar matrices cross-mode
+  fine-tunes reinitialize by shape mismatch).
+- **Fixes surfaced by training**: explicit `gloo`/`nccl` backend and a
+  dynamically chosen single-process `MASTER_PORT` in `ddp_setup` (back-to-back
+  CLI runs hit EADDRINUSE on the hardcoded port); `evaluate` forwards the
+  per-rank device into `generate` (previously defaulted to `"cuda"`);
+  fine-tune checkpoint filter no longer drops lgatr `linear_out.*` weights;
+  classifier readout consumes the head's mv output so DDP sees no unused
+  parameters.
 
 ### Removed (L-GATr adaptation)
 
@@ -66,6 +93,8 @@ flow-matching velocity loss.
   `hidden_mv_channels`/`hidden_s_channels`), `--attn_drop` (lgatr blocks share
   one `dropout_prob`, fed by `mlp_drop`), `no_weight_decay` and the zero-decay
   parameter groups.
+- The unused `logsnr` computation and `shift` parameter in `diffusion.py`
+  (`get_logsnr_alpha_sigma` → `get_alpha_sigma`).
 - `ARCHITECTURE.md` untracked (described the PET-era architecture; kept as a
   local reference only).
 
