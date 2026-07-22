@@ -96,7 +96,7 @@ def test_step(
                 assert "cond" in model_kwargs, (
                     "ERROR, conditioning variables not passed to model"
                 )
-                preds.append(generate(model, y, X.shape, **model_kwargs))
+                preds.append(generate(model, y, X.shape, device=device, **model_kwargs))
         labels.append(y)
 
         conds.append(batch["cond"])

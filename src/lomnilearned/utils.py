@@ -1,4 +1,6 @@
 import os
+import socket
+
 import numpy as np
 import torch
 from copy import deepcopy
@@ -356,7 +358,9 @@ def ddp_setup():
     backend = "nccl" if torch.cuda.is_available() else "gloo"
     if "MASTER_ADDR" not in os.environ:
         os.environ["MASTER_ADDR"] = "localhost"
-        os.environ["MASTER_PORT"] = "2900"
+        with socket.socket() as sock:
+            sock.bind(("localhost", 0))
+            os.environ["MASTER_PORT"] = str(sock.getsockname()[1])
         os.environ["RANK"] = "0"
         init_process_group(backend=backend, rank=0, world_size=1)
         rank = local_rank = 0
