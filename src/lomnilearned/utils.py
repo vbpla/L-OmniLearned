@@ -182,10 +182,10 @@ def save_checkpoint(
     )
 
 
-def filter_partial_model(state, model_state, is_main_node=False):
+def filter_partial_model(state, model_state, is_main_node=False, exclude_prefixes=("out.",)):
     filtered_state = {}
     for k, v in state.items():
-        if k.startswith("out."):
+        if k.startswith(exclude_prefixes):
             if is_main_node:
                 print(f"Skipping {k}: explicitly excluded from loading")
             continue
@@ -278,6 +278,7 @@ def restore_checkpoint(
                 checkpoint["generator_head"],
                 base_model.generator.state_dict(),
                 is_main_node,
+                exclude_prefixes=("out.", "net.linear_out."),
             )
             base_model.generator.load_state_dict(filtered_state, strict=False)
 
@@ -322,6 +323,7 @@ def get_param_groups(model, wd, lr, lr_factor=1.0, fine_tune=False):
             (
                 "classifier.out",
                 "generator",
+                "body.net.linear_in",
             )
         )
         (new_layer if is_new_layer else base).append(param)
