@@ -100,6 +100,19 @@ flow-matching velocity loss.
 
 ### Changed
 
+- **Coordinate maps reworked to jet-frame collider ↔ lab-frame 4-momenta**
+  (`coords.py`): the stored features are treated as jet-centered
+  `(deta, dphi, log pT, log E_lab)`. `collider_to_fourmomenta` reconstructs
+  lab-frame massless 4-momenta — `|eta_lab| = arccosh(E/pT)` with the signed
+  jet pseudorapidity recovered per jet and an unstored jet azimuth drawn
+  uniformly at random — and `fourmomenta_to_collider` is its full inverse using
+  the masked 4-momentum sum as the jet axis (the random azimuth cancels). Both
+  maps now require `(batch, n_part, 4)`. The generation workflow (`network.py`
+  forward, `diffusion.py` ODE steps) keeps its state in jet-frame collider
+  coordinates and applies the reconstruction at every state → momenta
+  conversion; `velocity_fourmomenta_to_collider` is unchanged and treats the
+  per-jet axis as fixed. Tests updated to the new contract with
+  self-consistent (massless, jet-clustered) fixtures.
 - **Project / package renamed** to `lomnilearned`:
   - Distribution name and import package are `lomnilearned`
     (`src/lomnilearned/`); console entry point is `lomnilearned`.

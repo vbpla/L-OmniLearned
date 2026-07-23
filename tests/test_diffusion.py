@@ -9,8 +9,8 @@ def make_batch(batch=3, npart=12, seed=0):
     gen = torch.Generator().manual_seed(seed)
     x = torch.stack(
         [
-            0.8 * torch.randn(batch, npart, generator=gen),  # eta
-            torch.pi * (2 * torch.rand(batch, npart, generator=gen) - 1),  # phi
+            0.8 * torch.randn(batch, npart, generator=gen),  # deta
+            torch.pi * (2 * torch.rand(batch, npart, generator=gen) - 1),  # dphi
             1.1 + 1.3 * torch.randn(batch, npart, generator=gen),  # log pT
             1.4 + 1.3 * torch.randn(batch, npart, generator=gen),  # log E
         ],

@@ -12,18 +12,22 @@ from lomnilearned.diffusion import network_wrapper
 from lomnilearned.network import LOmniLearned, LGATrBody
 
 
-def make_physical_batch(batch=3, npart=8, seed=0, mass=0.3):
-    # E = sqrt(m^2 + |p|^2) keeps every particle timelike, so boosts can
-    # never produce negative energies
+def make_physical_batch(batch=3, npart=8, seed=0):
+    # massless constituents clustered around a jet axis; jet-frame features come
+    # from the canonical inverse, so they are self-consistent and lightlike
+    # momenta keep E >= 0 under boosts
     gen = torch.Generator().manual_seed(seed)
-    eta = 0.8 * torch.randn(batch, npart, generator=gen, dtype=torch.float64)
-    phi = torch.pi * (2 * torch.rand(batch, npart, generator=gen, dtype=torch.float64) - 1)
-    log_pt = 1.1 + 1.3 * torch.randn(batch, npart, generator=gen, dtype=torch.float64)
-    p_abs = torch.exp(log_pt) * torch.cosh(eta)
-    log_energy = 0.5 * torch.log(mass**2 + p_abs**2)
-    x = torch.stack([eta, phi, log_pt, log_energy], dim=-1)
-    x[:, -2:, :] = 0.0
-    return x
+    pt = 1.5 + 10 * torch.rand(batch, npart, generator=gen, dtype=torch.float64)
+    eta = 0.8 * torch.randn(batch, 1, generator=gen, dtype=torch.float64) + 0.3 * torch.randn(
+        batch, npart, generator=gen, dtype=torch.float64
+    )
+    phi = torch.pi * (
+        2 * torch.rand(batch, 1, generator=gen, dtype=torch.float64) - 1
+    ) + 0.3 * torch.randn(batch, npart, generator=gen, dtype=torch.float64)
+    px, py, pz = pt * torch.cos(phi), pt * torch.sin(phi), pt * torch.sinh(eta)
+    p4 = torch.stack([torch.sqrt(pt**2 + pz**2), px, py, pz], dim=-1)
+    p4[:, -2:, :] = 0.0
+    return fourmomenta_to_collider(p4, p4[..., 0:1] != 0)
 
 
 def lorentz_boost(rapidity=0.3, direction=(0.3, -0.5, 0.8)):

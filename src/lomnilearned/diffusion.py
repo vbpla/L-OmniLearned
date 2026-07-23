@@ -53,8 +53,9 @@ def perturb(x, time, mask):
 
 
 def network_wrapper(model, z, mask, condition, pid, add_info, y, time):
-    # z is in collider space; the body consumes 4-momenta and the generator
-    # head returns the collider-space velocity (jacobian + scalar_dims)
+    # z is in jet-frame collider space; the body consumes lab-frame 4-momenta
+    # and the generator head returns the collider-space velocity
+    # (jacobian + scalar_dims)
     base_model = model.module if hasattr(model, "module") else model
     fourmomenta = collider_to_fourmomenta(z, mask)
     mv, s, item_mask, roles = base_model.body(

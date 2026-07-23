@@ -4,42 +4,47 @@ import torch
 from lomnilearned.coords import (
     collider_to_fourmomenta,
     fourmomenta_to_collider,
+    get_eta,
+    get_phi,
+    get_pt,
     velocity_fourmomenta_to_collider,
 )
 
 
-def make_kinematics(batch=3, npart=17, seed=0):
-    """Random valid (eta, phi, log pT, log E) with the last 5 slots zero-padded."""
+def make_lab_momenta(batch=3, npart=17, seed=0):
+    """Massless lab-frame momenta clustered around a jet axis, last 5 slots padded."""
     gen = torch.Generator().manual_seed(seed)
-    x = torch.stack(
-        [
-            0.8 * torch.randn(batch, npart, generator=gen),  # eta
-            torch.pi * (2 * torch.rand(batch, npart, generator=gen) - 1),  # phi
-            1.1 + 1.3 * torch.randn(batch, npart, generator=gen),  # log pT
-            1.4 + 1.3 * torch.randn(batch, npart, generator=gen),  # log E
-        ],
-        dim=-1,
+    pt = 1.5 + 50 * torch.rand(batch, npart, generator=gen)
+    eta = 1.2 * torch.randn(batch, 1, generator=gen) + 0.3 * torch.randn(
+        batch, npart, generator=gen
     )
-    x[:, -5:, :] = 0.0
+    phi = torch.pi * (2 * torch.rand(batch, 1, generator=gen) - 1) + 0.3 * torch.randn(
+        batch, npart, generator=gen
+    )
+    px, py, pz = pt * torch.cos(phi), pt * torch.sin(phi), pt * torch.sinh(eta)
+    p4 = torch.stack([torch.sqrt(pt**2 + pz**2), px, py, pz], dim=-1)
+    p4[:, -5:, :] = 0.0
+    return p4, p4[..., 0:1] != 0
+
+
+def make_kinematics(batch=3, npart=17, seed=0):
+    """Self-consistent jet-frame (deta, dphi, log pT, log E) via the canonical inverse."""
+    p4, mask = make_lab_momenta(batch, npart, seed)
+    x = fourmomenta_to_collider(p4, mask)
     return x, x[..., 2:3] != 0
 
 
 def test_known_values():
-    # eta=0, phi=0, log pT=0, log E=1 -> (E=e, px=1, py=0, pz=0)
-    x = torch.tensor([[[0.0, 0.0, 0.0, 1.0]]])
-    ones = torch.ones(1, 1, dtype=torch.bool)
-    p4 = collider_to_fourmomenta(x, ones)
-    expected = torch.tensor([[[torch.e, 1.0, 0.0, 0.0]]])
-    torch.testing.assert_close(p4, expected)
-
-    # phi=pi/2 puts all pT into py; eta=1 gives pz = pT sinh(1)
-    x = torch.tensor([[[1.0, torch.pi / 2, 1.0, 2.0]]])
-    p4 = collider_to_fourmomenta(x, ones)
-    pt = torch.exp(torch.tensor(1.0))
-    torch.testing.assert_close(p4[0, 0, 0], torch.exp(torch.tensor(2.0)))
-    torch.testing.assert_close(p4[0, 0, 1], torch.zeros(()), atol=1e-6, rtol=0)
-    torch.testing.assert_close(p4[0, 0, 2], pt)
-    torch.testing.assert_close(p4[0, 0, 3], pt * torch.sinh(torch.tensor(1.0)))
+    # single-particle jet with deta = dphi = 0: |eta_lab| = arccosh(E/pT), the
+    # positive root is kept, and the output is massless with pT preserved
+    log_pt, eta = 1.0, 0.5
+    pt = torch.exp(torch.tensor(log_pt))
+    energy = pt * torch.cosh(torch.tensor(eta))
+    x = torch.tensor([[[0.0, 0.0, log_pt, float(torch.log(energy))]]])
+    p4 = collider_to_fourmomenta(x, torch.ones(1, 1, dtype=torch.bool))
+    torch.testing.assert_close(p4[0, 0, 0], energy)
+    torch.testing.assert_close(torch.hypot(p4[0, 0, 1], p4[0, 0, 2]), pt)
+    torch.testing.assert_close(p4[0, 0, 3], pt * torch.sinh(torch.tensor(eta)))
 
 
 def test_kinematic_invariants():
@@ -50,12 +55,45 @@ def test_kinematic_invariants():
 
     pt = torch.exp(x[..., 2])
     torch.testing.assert_close(torch.hypot(px, py)[valid], pt[valid])
-    torch.testing.assert_close(torch.atan2(py, px)[valid], x[..., 1][valid])
-    torch.testing.assert_close(torch.asinh(pz / pt)[valid], x[..., 0][valid])
-    torch.testing.assert_close(energy[valid], torch.exp(x[..., 3][valid]))
-    # |p| = pT cosh(eta)
+    # massless output: E = |p|
     p_mag = torch.linalg.vector_norm(p4[..., 1:], dim=-1)
-    torch.testing.assert_close(p_mag[valid], (pt * torch.cosh(x[..., 0]))[valid])
+    torch.testing.assert_close(energy[valid], p_mag[valid])
+    # self-consistent inputs restore the stored lab energy
+    torch.testing.assert_close(
+        energy[valid], torch.exp(x[..., 3][valid]), atol=1e-3, rtol=1e-4
+    )
+    # in-jet pseudorapidity differences survive the reconstruction
+    eta_lab = torch.asinh(pz / pt.clamp(min=1e-10))
+    deta = x[..., 0]
+    for b in range(x.shape[0]):
+        v = valid[b]
+        torch.testing.assert_close(
+            eta_lab[b][v] - eta_lab[b][v][0],
+            deta[b][v] - deta[b][v][0],
+            atol=1e-4,
+            rtol=1e-4,
+        )
+
+
+def test_azimuth_is_random_but_kinematics_are_not():
+    x, mask = make_kinematics()
+    p4_a = collider_to_fourmomenta(x, mask)
+    p4_b = collider_to_fourmomenta(x, mask)
+    # E, pz and pT are azimuth-independent
+    torch.testing.assert_close(p4_a[..., 0], p4_b[..., 0])
+    torch.testing.assert_close(p4_a[..., 3], p4_b[..., 3])
+    torch.testing.assert_close(
+        p4_a[..., 1:3].norm(dim=-1), p4_b[..., 1:3].norm(dim=-1)
+    )
+    # the per-jet azimuth is drawn fresh each call
+    assert not torch.allclose(p4_a[..., 1], p4_b[..., 1])
+    # and the canonical inverse cancels it
+    torch.testing.assert_close(
+        fourmomenta_to_collider(p4_a, mask),
+        fourmomenta_to_collider(p4_b, mask),
+        atol=1e-4,
+        rtol=1e-4,
+    )
 
 
 def test_padded_slots_stay_zero():
@@ -72,16 +110,16 @@ def test_mask_controls_validity():
     p4 = collider_to_fourmomenta(x, mask)
     assert torch.all(p4[:, 1:, :] == 0)
     assert torch.all(p4[:, 0, 0] != 0)
-    # (..., 1)-shaped mask accepted too
-    torch.testing.assert_close(collider_to_fourmomenta(x, mask.unsqueeze(-1)), p4)
+    # (..., 1)-shaped mask accepted too, kinematics unchanged up to azimuth
+    p4_col = collider_to_fourmomenta(x, mask.unsqueeze(-1))
+    torch.testing.assert_close(p4_col[..., 0], p4[..., 0])
+    torch.testing.assert_close(p4_col[..., 3], p4[..., 3])
 
 
 def test_shapes_and_dtype():
     x, mask = make_kinematics()
     p4 = collider_to_fourmomenta(x, mask)
     assert p4.shape == x.shape and p4.dtype == x.dtype
-    # works without a batch dim
-    torch.testing.assert_close(collider_to_fourmomenta(x[0], mask[0]), p4[0])
 
 
 def test_rejects_wrong_feature_count():
@@ -95,30 +133,44 @@ def test_rejects_wrong_feature_count():
 def test_round_trip_collider():
     x, mask = make_kinematics()
     x_back = fourmomenta_to_collider(collider_to_fourmomenta(x, mask), mask)
-    torch.testing.assert_close(x_back, x, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(x_back, x, atol=1e-4, rtol=1e-4)
 
 
 def test_round_trip_fourmomenta():
-    x, mask = make_kinematics()
-    p4 = collider_to_fourmomenta(x, mask)
+    # lab kinematics survive the round trip; only the azimuth is redrawn
+    p4, mask = make_lab_momenta()
+    p4_rec = collider_to_fourmomenta(fourmomenta_to_collider(p4, mask), mask)
+    torch.testing.assert_close(p4_rec[..., 0], p4[..., 0], atol=1e-3, rtol=1e-4)
+    torch.testing.assert_close(p4_rec[..., 3], p4[..., 3], atol=1e-3, rtol=1e-4)
     torch.testing.assert_close(
-        collider_to_fourmomenta(fourmomenta_to_collider(p4, mask), mask),
-        p4,
-        atol=1e-5,
-        rtol=1e-5,
+        p4_rec[..., 1:3].norm(dim=-1),
+        p4[..., 1:3].norm(dim=-1),
+        atol=1e-3,
+        rtol=1e-4,
     )
 
 
 def test_inverse_known_values():
-    # (E=e, px=1, py=0, pz=0) -> eta=0, phi=0, log pT=0, log E=1
-    p4 = torch.tensor([[[torch.e, 1.0, 0.0, 0.0]]])
+    # a single particle defines its own jet axis: deta = dphi = 0
+    pt, eta, phi = 2.0, 0.7, 1.2
+    pt_t, eta_t, phi_t = torch.tensor(pt), torch.tensor(eta), torch.tensor(phi)
+    p4 = torch.stack(
+        [
+            pt_t * torch.cosh(eta_t),
+            pt_t * torch.cos(phi_t),
+            pt_t * torch.sin(phi_t),
+            pt_t * torch.sinh(eta_t),
+        ]
+    ).view(1, 1, 4)
     x = fourmomenta_to_collider(p4, torch.ones(1, 1, dtype=torch.bool))
-    torch.testing.assert_close(x, torch.tensor([[[0.0, 0.0, 0.0, 1.0]]]))
+    expected = torch.tensor(
+        [[[0.0, 0.0, float(torch.log(pt_t)), float(torch.log(pt_t * torch.cosh(eta_t)))]]]
+    )
+    torch.testing.assert_close(x, expected, atol=1e-6, rtol=1e-6)
 
 
 def test_inverse_padded_and_unphysical_are_finite():
-    x, mask = make_kinematics()
-    p4 = collider_to_fourmomenta(x, mask)
+    p4, mask = make_lab_momenta()
     # unphysical outputs a generator network could produce
     p4[:, 0, 0] = -1.0  # negative energy on a valid slot
     all_valid = torch.ones(p4.shape[:-1], dtype=torch.bool)
@@ -127,6 +179,18 @@ def test_inverse_padded_and_unphysical_are_finite():
     out = fourmomenta_to_collider(p4, mask)
     assert torch.isfinite(out).all()
     assert torch.all(out[:, -5:, :] == 0)
+
+
+def _lab_collider(p4, mask):
+    # pointwise lab-frame map; the velocity jacobian treats the per-jet axis as
+    # fixed, so v_deta = v_eta and v_dphi = v_phi
+    if mask.dim() == p4.dim() - 1:
+        mask = mask.unsqueeze(-1)
+    eta = get_eta(p4)
+    phi = get_phi(p4)
+    log_pt = torch.log(get_pt(p4).clamp(min=1e-10))
+    log_energy = torch.log(p4[..., 0].clamp(min=1e-10))
+    return torch.stack((eta, phi, log_pt, log_energy), dim=-1) * mask
 
 
 def test_velocity_jacobian_matches_finite_differences():
@@ -141,19 +205,17 @@ def test_velocity_jacobian_matches_finite_differences():
     analytic = velocity_fourmomenta_to_collider(v, p4, mask)
     h = 1e-6
     numeric = (
-        fourmomenta_to_collider(p4 + h * v, mask)
-        - fourmomenta_to_collider(p4 - h * v, mask)
+        _lab_collider(p4 + h * v, mask) - _lab_collider(p4 - h * v, mask)
     ) / (2 * h)
 
     # avoid the phi branch cut, where the finite difference wraps by 2 pi
-    safe = valid & (x[..., 1].abs() < 3.0)
+    safe = valid & (get_phi(p4).abs() < 3.0)
     torch.testing.assert_close(analytic[safe], numeric[safe], atol=1e-5, rtol=1e-5)
     assert torch.all(analytic[~valid] == 0)
 
 
 def test_inverse_mask_controls_validity():
-    x, full_mask = make_kinematics()
-    p4 = collider_to_fourmomenta(x, full_mask)
+    p4, _ = make_lab_momenta()
     mask = torch.zeros(p4.shape[:-1], dtype=torch.bool)
     mask[:, 0] = True
     out = fourmomenta_to_collider(p4, mask)

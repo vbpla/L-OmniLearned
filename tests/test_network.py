@@ -9,8 +9,8 @@ def make_batch(batch=3, npart=10, seed=0):
     gen = torch.Generator().manual_seed(seed)
     x = torch.stack(
         [
-            0.8 * torch.randn(batch, npart, generator=gen),  # eta
-            torch.pi * (2 * torch.rand(batch, npart, generator=gen) - 1),  # phi
+            0.8 * torch.randn(batch, npart, generator=gen),  # deta
+            torch.pi * (2 * torch.rand(batch, npart, generator=gen) - 1),  # dphi
             1.1 + 1.3 * torch.randn(batch, npart, generator=gen),  # log pT
             1.4 + 1.3 * torch.randn(batch, npart, generator=gen),  # log E
         ],
@@ -64,14 +64,14 @@ def test_body_invariant_under_beam_axis_rotations(network):
         valid, (phi + torch.pi) % (2 * torch.pi) - torch.pi, x_rot[..., 1]
     )
 
-    # the scalar stream is Lorentz-invariant, and both spurions (xy-plane
-    # bivector, time vector) respect rotations about the beam axis
-    torch.testing.assert_close(
-        body(to_p4(x), x[..., 2:3] != 0)[1],
-        body(to_p4(x_rot), x[..., 2:3] != 0)[1],
-        atol=1e-4,
-        rtol=1e-4,
-    )
+    # a common dphi shift is a rotation about the beam axis, which the scalar
+    # stream and both spurions respect; pin the seed so the random per-jet
+    # azimuth in collider_to_fourmomenta matches between the two calls
+    torch.manual_seed(1)
+    s = body(to_p4(x), x[..., 2:3] != 0)[1]
+    torch.manual_seed(1)
+    s_rot = body(to_p4(x_rot), x[..., 2:3] != 0)[1]
+    torch.testing.assert_close(s, s_rot, atol=1e-4, rtol=1e-4)
 
 
 @pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
@@ -114,10 +114,13 @@ def test_classifier_logits_unchanged_by_extra_padding(network):
     x_padded = torch.cat([x, torch.zeros(x.shape[0], 5, 4)], dim=1)
 
     # padded K/V items are excluded by the cross-attention mask, so appending
-    # empty particle slots must not move the logits at all
-    torch.testing.assert_close(
-        model(x, y)["y_pred"], model(x_padded, y)["y_pred"], atol=1e-6, rtol=1e-6
-    )
+    # empty particle slots must not move the logits at all; pin the seed so the
+    # random per-jet azimuth matches between the two calls
+    torch.manual_seed(1)
+    logits = model(x, y)["y_pred"]
+    torch.manual_seed(1)
+    logits_padded = model(x_padded, y)["y_pred"]
+    torch.testing.assert_close(logits, logits_padded, atol=1e-6, rtol=1e-6)
 
 
 @pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
@@ -170,9 +173,11 @@ def test_classifier_logits_invariant_under_rotations(network):
         valid, (phi + torch.pi) % (2 * torch.pi) - torch.pi, x_rot[..., 1]
     )
 
-    torch.testing.assert_close(
-        model(x, y)["y_pred"], model(x_rot, y)["y_pred"], atol=1e-4, rtol=1e-4
-    )
+    torch.manual_seed(1)
+    logits = model(x, y)["y_pred"]
+    torch.manual_seed(1)
+    logits_rot = model(x_rot, y)["y_pred"]
+    torch.testing.assert_close(logits, logits_rot, atol=1e-4, rtol=1e-4)
 
 def test_spurion_geometry_threads_through_the_body():
     torch.manual_seed(0)

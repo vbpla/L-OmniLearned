@@ -39,42 +39,73 @@ def _validity_mask(x, mask):
 
 
 def collider_to_fourmomenta(x, mask):
-    # (eta, phi, log pT, log E) -> (E, px, py, pz), lgatr's embed_vector order.
-    # Padded slots must be re-zeroed by the mask (exp(0) = 1).
+    """Lab-frame (E, px, py, pz) from jet-centered batch features (deta, dphi, log pT, log E_lab).
+
+    |eta_lab| = arccosh(E_lab/pT) (exact for massless constituents); the signed jet
+    pseudorapidity is recovered per jet from sum_i (eta_jet + deta_i)^2 = sum_i |eta_lab_i|^2,
+    keeping the root with the smaller residual. phi_jet is unstored, so a uniform random
+    azimuth is drawn per jet (phi is an exact symmetry). x is (batch, n_part, 4); the mask
+    zeros padding in every per-jet sum and in the output.
+    """
     if x.shape[-1] != 4:
         raise ValueError(
-            f"Expected 4 kinematic features (eta, phi, log pT, log E), got {x.shape[-1]}"
+            f"Expected 4 kinematic features (deta, dphi, log pT, log E), got {x.shape[-1]}"
         )
     mask = _validity_mask(x, mask)
 
-    eta, phi, log_pt, log_energy = unpack_last(x)
+    deta, dphi, log_pt, log_energy = unpack_last(x)
     pt = torch.exp(log_pt.clamp(max=CUTOFF))
     energy = torch.exp(log_energy.clamp(max=CUTOFF))
+
+    m = mask.squeeze(-1).to(pt.dtype)
+    a = torch.acosh(torch.clamp(energy / pt, min=1.0)) * m
+    N = m.sum(dim=1, keepdim=True).clamp(min=1.0)
+    S = (m * deta).sum(dim=1, keepdim=True)
+    Q = (m * deta**2).sum(dim=1, keepdim=True)
+    A = (m * a**2).sum(dim=1, keepdim=True)
+    disc = torch.clamp(S**2 - N * (Q - A), min=0.0).sqrt()
+    root1 = (-S + disc) / N
+    root2 = (-S - disc) / N
+    res1 = (m * ((root1 + deta).abs() - a) ** 2).sum(dim=1, keepdim=True)
+    res2 = (m * ((root2 + deta).abs() - a) ** 2).sum(dim=1, keepdim=True)
+    eta_jet = torch.where(res1 <= res2, root1, root2)
+    eta_lab = eta_jet + deta
+    phi = dphi + 2 * torch.pi * torch.rand_like(eta_jet)  # unstored phi_jet ~ U[0, 2pi)
     px = pt * torch.cos(phi)
     py = pt * torch.sin(phi)
-    pz = pt * torch.sinh(eta.clamp(min=-CUTOFF, max=CUTOFF))
+    pz = pt * torch.sinh(eta_lab.clamp(min=-CUTOFF, max=CUTOFF))
+    E = torch.sqrt(pt * pt + pz * pz)
 
-    fourmomenta = torch.stack((energy, px, py, pz), dim=-1) * mask
+    fourmomenta = torch.stack((E, px, py, pz), dim=-1) * mask
     assert torch.isfinite(fourmomenta).all()
     return fourmomenta
 
 
 def fourmomenta_to_collider(fourmomenta, mask):
-    # (E, px, py, pz) -> (eta, phi, log pT, log E), phi in (-pi, pi];
-    # inverse of collider_to_fourmomenta. Unphysical entries (E <= 0, pT = 0)
-    # give large-negative logs, not nan/inf.
+    """Jet-centered (deta, dphi, log pT, log E) from lab-frame (E, px, py, pz);
+    inverse of collider_to_fourmomenta.
+
+    The jet axis is the masked four-momentum sum, so deta/dphi are relative to it
+    (dphi wrapped to [-pi, pi)) and the random azimuth drawn in the forward map
+    cancels. Unphysical entries (E <= 0, pT = 0) give large-negative logs, not
+    nan/inf. fourmomenta is (batch, n_part, 4).
+    """
     if fourmomenta.shape[-1] != 4:
         raise ValueError(
             f"Expected 4 momentum components (E, px, py, pz), got {fourmomenta.shape[-1]}"
         )
     mask = _validity_mask(fourmomenta, mask)
 
-    eta = get_eta(fourmomenta)
-    phi = get_phi(fourmomenta)
+    jet = (fourmomenta * mask).sum(dim=1, keepdim=True)
+    eta_jet = get_eta(jet)
+    phi_jet = get_phi(jet)
+
+    deta = get_eta(fourmomenta) - eta_jet
+    dphi = torch.remainder(get_phi(fourmomenta) - phi_jet + torch.pi, 2 * torch.pi) - torch.pi
     log_pt = torch.log(get_pt(fourmomenta).clamp(min=EPS2))
     log_energy = torch.log(fourmomenta[..., 0].clamp(min=EPS2))
 
-    x = torch.stack((eta, phi, log_pt, log_energy), dim=-1) * mask
+    x = torch.stack((deta, dphi, log_pt, log_energy), dim=-1) * mask
     assert torch.isfinite(x).all()
     return x
 
