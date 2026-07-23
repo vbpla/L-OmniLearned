@@ -3,7 +3,7 @@ import torch.nn as nn
 import numpy as np
 from torchdiffeq import odeint
 
-from lomnilearned.coords import collider_to_fourmomenta
+from lomnilearned.coords import collider_to_fourmomenta, ensure_angle
 
 
 class MPFourier(nn.Module):
@@ -45,11 +45,15 @@ def get_ad_eps(x, mask):
 
 def perturb(x, time, mask):
     # Trajectories are straight in collider space (the reference CFM's
-    # coordinates_straight); the network sees 4-momenta only at its input
+    # coordinates_straight); the dphi component follows the shortest angular
+    # path and the interpolant stays wrapped in [-pi, pi)
     eps = get_ad_eps(x, mask)
-    alpha, sigma = get_alpha_sigma(time)
-    z = alpha * x + sigma * eps
-    return z, eps - x, torch.ones_like(x)
+    _, sigma = get_alpha_sigma(time)
+    v = eps - x
+    v[..., 1] = ensure_angle(v[..., 1])
+    z = x + sigma * v
+    z[..., 1] = ensure_angle(z[..., 1])
+    return z, v, torch.ones_like(x)
 
 
 def network_wrapper(model, z, mask, condition, pid, add_info, y, time):
@@ -99,4 +103,6 @@ def generate(
         t=torch.tensor(np.linspace(1, 0, nsteps)).to(device, dtype=x_0.dtype),
         method="midpoint",
     )
-    return x_t[-1]
+    x_final = x_t[-1]
+    x_final[..., 1] = ensure_angle(x_final[..., 1])
+    return x_final

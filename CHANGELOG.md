@@ -113,6 +113,12 @@ flow-matching velocity loss.
   conversion; `velocity_fourmomenta_to_collider` is unchanged and treats the
   per-jet axis as fixed. Tests updated to the new contract with
   self-consistent (massless, jet-clustered) fixtures.
+- **Angular periodicity safeguard in the CFM** (`diffusion.py`, matching the
+  reference eventgen `PhiCoordinates.get_trajectory`): the target velocity's
+  dphi component follows the shortest angular path (`ensure_angle` wrap of
+  `eps - x`), the training interpolant and the final generated sample are
+  wrapped to `[-pi, pi)`. Intermediate ODE states stay unwrapped — the network
+  input is 2pi-periodic in dphi by construction.
 - **Project / package renamed** to `lomnilearned`:
   - Distribution name and import package are `lomnilearned`
     (`src/lomnilearned/`); console entry point is `lomnilearned`.

@@ -18,6 +18,11 @@ def stable_arctanh(x, eps=EPS2):
     return 0.5 * (torch.log((1 + x).clamp(min=eps)) - torch.log((1 - x).clamp(min=eps)))
 
 
+def ensure_angle(phi):
+    # wrap an angle (or angle difference) to [-pi, pi)
+    return torch.remainder(phi + torch.pi, 2 * torch.pi) - torch.pi
+
+
 def get_pt(fourmomenta):
     return torch.sqrt(fourmomenta[..., 1] ** 2 + fourmomenta[..., 2] ** 2)
 
@@ -101,7 +106,7 @@ def fourmomenta_to_collider(fourmomenta, mask):
     phi_jet = get_phi(jet)
 
     deta = get_eta(fourmomenta) - eta_jet
-    dphi = torch.remainder(get_phi(fourmomenta) - phi_jet + torch.pi, 2 * torch.pi) - torch.pi
+    dphi = ensure_angle(get_phi(fourmomenta) - phi_jet)
     log_pt = torch.log(get_pt(fourmomenta).clamp(min=EPS2))
     log_energy = torch.log(fourmomenta[..., 0].clamp(min=EPS2))
 

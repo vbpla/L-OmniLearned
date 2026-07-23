@@ -58,6 +58,26 @@ def test_perturb_padded_slots_stay_zero():
     assert torch.isfinite(z).all() and torch.isfinite(v).all()
 
 
+def test_perturb_dphi_follows_shortest_angular_path(monkeypatch):
+    import lomnilearned.diffusion as diffusion
+
+    # endpoints straddling the +-pi branch cut: the dphi velocity takes the
+    # short way through the cut and the interpolant stays wrapped
+    x = torch.zeros(2, 3, 4)
+    x[..., 1] = torch.pi - 0.1
+    x[..., 2] = 1.0
+    mask = x[..., 2:3] != 0
+    eps = torch.zeros_like(x)
+    eps[..., 1] = -(torch.pi - 0.1)
+    monkeypatch.setattr(diffusion, "get_ad_eps", lambda x_, m: eps * m)
+
+    z, v, _ = diffusion.perturb(x, torch.full((2,), 0.5), mask)
+    torch.testing.assert_close(v[..., 1], torch.full_like(v[..., 1], 0.2))
+    assert torch.all(z[..., 1].abs() <= torch.pi)
+    # halfway along the short path: pi - 0.1 + 0.1 = pi, wrapped to -pi
+    torch.testing.assert_close(z[..., 1], torch.full_like(z[..., 1], -torch.pi))
+
+
 @pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
 def test_forward_runs_and_backprops(network):
     model = make_tiny_model(network=network)
@@ -89,6 +109,8 @@ def test_generate_returns_collider_features(network):
     assert torch.isfinite(pred).all()
     # slots beyond the multiplicity stay zero-padded, in collider convention
     assert torch.all(pred[:, 6:, :] == 0)
+    # the dphi component is wrapped to [-pi, pi)
+    assert torch.all(pred[..., 1].abs() <= torch.pi)
 
 
 def test_generator_rejects_non_kinematic_input_width():
