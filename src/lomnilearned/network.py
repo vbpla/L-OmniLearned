@@ -3,13 +3,13 @@ import torch.nn as nn
 
 from lgatr import (
     ConditionalLGATr,
+    ConditionalLGATrSlim,
     LGATr,
     LGATrSlim,
     extract_scalar,
     extract_vector,
     get_num_spurions,
 )
-from lgatr.nets.conditional_lgatr_slim import ConditionalLGATrSlim
 
 from lomnilearned.layers import (
     MLP,
@@ -33,31 +33,6 @@ def attn_mask_kwargs(mask):
     if mask.dim() == 3:
         mask = mask.squeeze(-1)
     return {"attn_mask": mask[:, None, None, :]}
-
-
-class _ConditionalLGATrSlim(ConditionalLGATrSlim):
-    # Upstream (lgatr 1.4.3) forward drops crossattn_kwargs and mis-splats
-    # attn_kwargs, so the condition padding mask never reaches the blocks
-    def forward(
-        self,
-        vectors,
-        vectors_condition,
-        scalars,
-        scalars_condition,
-        attn_kwargs=None,
-        crossattn_kwargs=None,
-    ):
-        h_v, h_s = self.linear_in(vectors, scalars)
-        for block in self.blocks:
-            h_v, h_s = block(
-                vectors=h_v,
-                scalars=h_s,
-                vectors_condition=vectors_condition,
-                scalars_condition=scalars_condition,
-                attn_kwargs=attn_kwargs,
-                crossattn_kwargs=crossattn_kwargs,
-            )
-        return self.linear_out(h_v, h_s)
 
 
 class LOmniLearned(nn.Module):
@@ -233,14 +208,14 @@ class LGATrClassifier(nn.Module):
         self.slim = network == "lgatr_slim"
 
         if self.slim:
-            self.net = _ConditionalLGATrSlim(
+            self.net = ConditionalLGATrSlim(
                 num_blocks=num_transformers,
                 in_v_channels=hidden_mv_channels,
-                condition_v_channels=hidden_mv_channels,
+                v_channels_cond=hidden_mv_channels,
                 out_v_channels=1,
                 hidden_v_channels=hidden_mv_channels,
                 in_s_channels=hidden_s_channels,
-                condition_s_channels=hidden_s_channels,
+                s_channels_cond=hidden_s_channels,
                 out_s_channels=hidden_s_channels,
                 hidden_s_channels=hidden_s_channels,
                 num_heads=num_heads,
@@ -250,11 +225,11 @@ class LGATrClassifier(nn.Module):
             self.net = ConditionalLGATr(
                 num_blocks=num_transformers,
                 in_mv_channels=hidden_mv_channels,
-                condition_mv_channels=hidden_mv_channels,
+                mv_channels_cond=hidden_mv_channels,
                 out_mv_channels=1,
                 hidden_mv_channels=hidden_mv_channels,
                 in_s_channels=hidden_s_channels,
-                condition_s_channels=hidden_s_channels,
+                s_channels_cond=hidden_s_channels,
                 out_s_channels=hidden_s_channels,
                 hidden_s_channels=hidden_s_channels,
                 attention={"num_heads": num_heads},
@@ -282,7 +257,7 @@ class LGATrClassifier(nn.Module):
             mv[:, :num_tokens],
             mv[:, num_tokens:],
             scalars=s[:, :num_tokens],
-            scalars_condition=s[:, num_tokens:],
+            scalars_cond=s[:, num_tokens:],
             crossattn_kwargs=attn_mask_kwargs(mask[:, num_tokens:]),
         )
         if self.slim:

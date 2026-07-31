@@ -10,12 +10,11 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 dependencies = [
-    "lgatr>=1.4",
+    "lgatr>=2.0",
     "torch>=2.5.1",
     "numpy>=2.2.4",
     "h5py>=3.13.0",
     "scikit-learn>=1.6.1",
-    "einops>=0.8.1",
     "requests>=2.32.3",
     "pytorch_optimizer>=3.5.0",
     "torchdiffeq>=0.2.5",

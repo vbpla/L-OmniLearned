@@ -19,7 +19,7 @@ flow-matching velocity loss.
 
 ### Added (L-GATr adaptation)
 
-- **Equivariant model core** (`network.py`, new dependency `lgatr>=1.4`):
+- **Equivariant model core** (`network.py`, new dependency `lgatr>=2.0`):
   - `LGATrBody`: non-conditional `LGATr` over dual multivector/scalar streams,
     items ordered [CLS tokens | spurions | particles], explicit mask threading,
     key-only SDPA attention masks (`attn_mask_kwargs`).
@@ -100,6 +100,15 @@ flow-matching velocity loss.
 
 ### Changed
 
+- **Migrated to `lgatr` 2.0** (`network.py`, `pyproject.toml`): dependency bumped
+  to `lgatr>=2.0`; `ConditionalLGATrSlim` imported from the top level and the
+  local `_ConditionalLGATrSlim` forward patch removed (the 1.4.3
+  `crossattn_kwargs` bug is fixed upstream); conditional-network kwargs renamed
+  (`condition_*_channels` → `*_channels_cond`, `scalars_condition` →
+  `scalars_cond`); dropped the direct `einops` requirement (only lgatr 1.x
+  needed it). Note the upstream 2.0 default changes: slim nets use
+  `nonlinearity_v="sigmoid"`, norms gain elementwise-affine parameters (pre-2.0
+  checkpoints no longer load strictly), and `sparse_gp=True`.
 - **Coordinate maps reworked to jet-frame collider ↔ lab-frame 4-momenta**
   (`coords.py`): the stored features are treated as jet-centered
   `(deta, dphi, log pT, log E_lab)`. `collider_to_fourmomenta` reconstructs
