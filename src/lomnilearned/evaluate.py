@@ -32,7 +32,7 @@ def eval_model(
     save_tag="pretrain",
     rank=0,
 ):
-    prediction, cond, labels = test_step(model, test_loader, mode, device)
+    prediction, cond, labels = test_step(model, test_loader, mode, device, dataset=dataset)
 
     if mode == "classifier":
         if use_event_loss:
@@ -67,6 +67,7 @@ def test_step(
     dataloader,
     mode,
     device,
+    dataset="top",
 ):
     model.eval()
 
@@ -96,7 +97,9 @@ def test_step(
                 assert "cond" in model_kwargs, (
                     "ERROR, conditioning variables not passed to model"
                 )
-                preds.append(generate(model, y, X.shape, device=device, **model_kwargs))
+                preds.append(
+                    generate(model, y, X.shape, dataset=dataset, device=device, **model_kwargs)
+                )
         labels.append(y)
 
         conds.append(batch["cond"])
@@ -172,6 +175,7 @@ def run(
         momentum_scale=momentum_scale,
         torch_compile=torch_compile,
         checkpoint_blocks=checkpoint_blocks,
+        dataset=dataset,
         **model_params,
     )
 

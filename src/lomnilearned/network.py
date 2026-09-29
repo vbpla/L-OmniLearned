@@ -81,9 +81,11 @@ class LOmniLearned(nn.Module):
         momentum_scale=MOMENTUM_SCALE,
         torch_compile=False,
         checkpoint_blocks=False,
+        dataset="top",
     ):
         super().__init__()
         self.mode = mode
+        self.dataset = dataset
         if self.mode not in [
             "classifier",
             "generator",
@@ -195,7 +197,7 @@ class LOmniLearned(nn.Module):
         mask = x[:, :, 2:3] != 0
 
         if self.mode in ["generator", "pretrain"]:
-            z, v, v_weight = perturb(x, time, mask)
+            z, v, v_weight = perturb(x, time, mask, self.dataset)
             z4 = collider_to_fourmomenta(z, mask)
             mv, s, item_mask, roles = self.body(z4, mask, cond, pid, add_info, time)
             z_pred = self.generator(mv, s, item_mask, roles, y, z4)

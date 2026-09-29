@@ -371,6 +371,7 @@ def run(
         momentum_scale=momentum_scale,
         torch_compile=torch_compile,
         checkpoint_blocks=checkpoint_blocks,
+        dataset=dataset,
         **model_params,
     )
 

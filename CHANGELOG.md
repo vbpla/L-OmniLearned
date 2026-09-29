@@ -103,6 +103,18 @@ flow-matching velocity loss.
   evaluate) rises from 8 to 64 Fourier features. Checkpoints of conditional or
   generator/pretrain models from before this change no longer load (the body
   input width changed).
+- **Physical, per-dataset base density** (`diffusion.py`): upstream's
+  `get_eps(x, mask, dataset)` structure is restored — the dataset name reaches
+  `perturb` and `generate` (`LOmniLearned(dataset=...)`, `self.dataset`) —
+  replacing the hardcoded LHCO Gaussian that was used for every dataset.
+  `BASE_STATS` holds upstream's `get_ad_eps` ("lhco") and `get_jetnet_eps`
+  ("jetnet") moments; other datasets fall back to upstream's N(0, 1). All
+  sampling goes through `get_physical_eps`: Gaussian (deta, dphi, log pT) and
+  log E = log pT + d with d >= 0 half-normal, so noise states and every
+  straight path to the data keep E >= pT. Before, ~43% of noise particles had
+  E < pT, which `collider_to_fourmomenta` clamps, hiding their log E from the
+  network. `base_name` fixes upstream's exact-name match, under which
+  `jetnet150`/`jetnet30` never reached the JetNet moments.
 
 ### Removed (L-GATr adaptation)
 

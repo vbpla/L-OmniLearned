@@ -1,7 +1,13 @@
 import pytest
 import torch
 
-from lomnilearned.diffusion import generate, perturb
+from lomnilearned.diffusion import (
+    BASE_STATS,
+    base_name,
+    generate,
+    get_eps,
+    perturb,
+)
 from lomnilearned.network import LOmniLearned
 
 
@@ -39,7 +45,7 @@ def make_tiny_model(mode="generator", network="lgatr"):
 
 def test_perturb_t0_is_data_in_collider_space():
     x = make_batch()
-    z, v, v_weight = perturb(x, torch.zeros(x.shape[0]), x[..., 2:3] != 0)
+    z, v, v_weight = perturb(x, torch.zeros(x.shape[0]), x[..., 2:3] != 0, "top")
     # t=0: alpha=1, sigma=0 -> z is the data itself; trajectories are straight
     # in collider space, so no coordinate transform is applied
     torch.testing.assert_close(z, x)
@@ -52,7 +58,7 @@ def test_perturb_t0_is_data_in_collider_space():
 
 def test_perturb_padded_slots_stay_zero():
     x = make_batch()
-    z, v, _ = perturb(x, torch.rand(x.shape[0]), x[..., 2:3] != 0)
+    z, v, _ = perturb(x, torch.rand(x.shape[0]), x[..., 2:3] != 0, "top")
     assert torch.all(z[:, -4:, :] == 0)
     assert torch.all(v[:, -4:, :] == 0)
     assert torch.isfinite(z).all() and torch.isfinite(v).all()
@@ -69,13 +75,44 @@ def test_perturb_dphi_follows_shortest_angular_path(monkeypatch):
     mask = x[..., 2:3] != 0
     eps = torch.zeros_like(x)
     eps[..., 1] = -(torch.pi - 0.1)
-    monkeypatch.setattr(diffusion, "get_ad_eps", lambda x_, m: eps * m)
+    monkeypatch.setattr(diffusion, "get_eps", lambda x_, m, dataset: eps * m)
 
-    z, v, _ = diffusion.perturb(x, torch.full((2,), 0.5), mask)
+    z, v, _ = diffusion.perturb(x, torch.full((2,), 0.5), mask, "top")
     torch.testing.assert_close(v[..., 1], torch.full_like(v[..., 1], 0.2))
     assert torch.all(z[..., 1].abs() <= torch.pi)
     # halfway along the short path: pi - 0.1 + 0.1 = pi, wrapped to -pi
     torch.testing.assert_close(z[..., 1], torch.full_like(z[..., 1], -torch.pi))
+
+
+@pytest.mark.parametrize("dataset", ["lhco", "jetnet150", "top"])
+def test_eps_is_physical_and_paths_stay_physical(dataset):
+    torch.manual_seed(0)
+    like = torch.zeros(4000, 10, 4)
+    mask = torch.ones(4000, 10, 1, dtype=torch.bool)
+    mask[:, -2:] = False
+    eps = get_eps(like, mask, dataset)
+    valid = mask.squeeze(-1)
+    assert torch.all(eps[valid][:, 3] >= eps[valid][:, 2])  # E >= pT
+    assert torch.all(eps[~valid] == 0)
+    # straight paths to a physical data point keep log E >= log pT at every t
+    x = torch.randn(4000, 10, 4)
+    x[..., 3] = x[..., 2] + x[..., 3].abs()
+    for t in (0.1, 0.5, 0.9):
+        z = (1 - t) * x + t * eps
+        assert torch.all(z[valid][:, 3] >= z[valid][:, 2] - 1e-6)
+
+
+def test_dataset_names_reach_their_stats():
+    # upstream compared the CLI name to "jetnet" exactly, which jetnet150 never matched
+    assert base_name("jetnet150") == base_name("jetnet30_ae") == "jetnet"
+    assert base_name("lhco") == "lhco"
+    assert base_name("jetclass") not in BASE_STATS
+    torch.manual_seed(0)
+    eps = get_eps(torch.zeros(20000, 1, 4), torch.ones(20000, 1, 1), "jetnet150")
+    means, stds, _ = BASE_STATS["jetnet"]
+    torch.testing.assert_close(eps[:, 0, 2].mean(), torch.tensor(means[2]), atol=0.03, rtol=0)
+    torch.testing.assert_close(eps[:, 0, 0].std(), torch.tensor(stds[0]), atol=0.01, rtol=0)
+
 
 
 @pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])

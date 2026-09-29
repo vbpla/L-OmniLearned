@@ -26,28 +26,51 @@ def get_alpha_sigma(time):
     return alpha, sigma
 
 
-def get_ad_eps(x, mask):
-    means = torch.tensor([0.0, 0.0, 1.11398, 1.43384], device=x.device)
-    stds = torch.tensor(
-        [0.270949, 0.27426, 1.30273, 1.33559],
-        device=x.device,
-    )
-
-    if x.shape[-1] == 4:
-        means = means.view(1, 1, 4)
-        stds = stds.view(1, 1, 4)
-        eps = torch.randn_like(x) * stds + means
-    else:
-        eps = torch.randn_like(x)
-
-    return eps * mask
+# Base density per dataset: (deta, dphi, log pT) means and stds, and the scale of
+# the half-normal log(E / pT). "lhco" and "jetnet" are upstream's get_ad_eps and
+# get_jetnet_eps tables, with the scale set to reproduce their log E means (the
+# RMS of log(E / pT) when fitting a new entry to data).
+BASE_STATS = {
+    "lhco": ((0.0, 0.0, 1.11398), (0.270949, 0.27426, 1.30273), 0.4009),
+    "jetnet": ((0.0, 0.0, 2.92904309), (0.11580968, 0.11667726, 0.95442127), 0.2750),
+}
 
 
-def perturb(x, time, mask):
+def base_name(dataset):
+    # CLI dataset names onto BASE_STATS keys: jetnet150, jetnet30_ae, ... -> jetnet
+    return next((name for name in BASE_STATS if dataset.startswith(name)), dataset)
+
+
+def get_physical_eps(x, mask, means, stds, energy_scale):
+    # Gaussian (deta, dphi, log pT) and log E = log pT + |N| * energy_scale: the
+    # noise and every straight path to the data keep E >= pT, so
+    # collider_to_fourmomenta never clamps away the log E state
+    if x.shape[-1] != 4:
+        raise ValueError(
+            f"Expected 4 kinematic features (deta, dphi, log pT, log E), got {x.shape[-1]}"
+        )
+    kin = torch.randn_like(x[..., :3]) * x.new_tensor(stds) + x.new_tensor(means)
+    log_energy = kin[..., 2:3] + torch.randn_like(x[..., :1]).abs() * energy_scale
+    return torch.cat([kin, log_energy], dim=-1) * mask
+
+
+def get_standard_eps(x, mask):
+    # upstream's N(0, 1) fallback, with the same E >= pT construction
+    return get_physical_eps(x, mask, (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), 1.0)
+
+
+def get_eps(x, mask, dataset):
+    stats = BASE_STATS.get(base_name(dataset))
+    if stats is None:
+        return get_standard_eps(x, mask)
+    return get_physical_eps(x, mask, *stats)
+
+
+def perturb(x, time, mask, dataset):
     # Trajectories are straight in collider space (the reference CFM's
     # coordinates_straight); the dphi component follows the shortest angular
     # path and the interpolant stays wrapped in [-pi, pi)
-    eps = get_ad_eps(x, mask)
+    eps = get_eps(x, mask, dataset)
     _, sigma = get_alpha_sigma(time)
     v = eps - x
     v[..., 1] = ensure_angle(v[..., 1])
@@ -77,9 +100,10 @@ def generate(
     add_info=None,
     nsteps=128,
     multiplicity_idx=-1,
+    dataset="top",
     device="cuda",
 ) -> torch.Tensor:
-    x = torch.randn(*shape).to(device)  # x_T ~ N(0, 1)
+    x = torch.zeros(*shape, device=device)  # shape template for get_eps
     nsample = x.shape[0]
     # Let's create the mask for the zero-padded particles
     nparts = (100 * cond[:, multiplicity_idx]).int().view((-1, 1)).to(device)
@@ -90,7 +114,7 @@ def generate(
     ).unsqueeze(-1)
 
     # Integrate in collider space, where the trajectories are straight
-    x_0 = get_ad_eps(x, mask)
+    x_0 = get_eps(x, mask, dataset)
 
     def ode_wrapper(t, x_t):
         time = t * torch.ones((nsample,)).to(device)
