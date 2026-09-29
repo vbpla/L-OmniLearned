@@ -65,6 +65,8 @@ class LOmniLearned(nn.Module):
         beam_mirror=True,
         spurion_scale=1.0,
         momentum_scale=MOMENTUM_SCALE,
+        torch_compile=False,
+        checkpoint_blocks=False,
     ):
         super().__init__()
         self.mode = mode
@@ -100,6 +102,8 @@ class LOmniLearned(nn.Module):
             beam_mirror=beam_mirror,
             spurion_scale=spurion_scale,
             momentum_scale=momentum_scale,
+            torch_compile=torch_compile,
+            checkpoint_blocks=checkpoint_blocks,
         )
 
         self.num_add = self.body.num_add
@@ -122,6 +126,8 @@ class LOmniLearned(nn.Module):
                 mlp_drop=mlp_drop,
                 num_tokens=num_tokens,
                 num_classes=num_classes,
+                torch_compile=torch_compile,
+                checkpoint_blocks=checkpoint_blocks,
             )
 
         if use_generator:
@@ -135,6 +141,8 @@ class LOmniLearned(nn.Module):
                 mlp_drop=mlp_drop,
                 num_classes=num_classes,
                 skip_pid=(num_classes == 1),
+                torch_compile=torch_compile,
+                checkpoint_blocks=checkpoint_blocks,
             )
 
         self.initialize_weights()
@@ -202,6 +210,8 @@ class LGATrClassifier(nn.Module):
         mlp_drop=0.1,
         num_tokens=4,
         num_classes=2,
+        torch_compile=False,
+        checkpoint_blocks=False,
     ):
         super().__init__()
         self.num_tokens = num_tokens
@@ -220,6 +230,8 @@ class LGATrClassifier(nn.Module):
                 hidden_s_channels=hidden_s_channels,
                 num_heads=num_heads,
                 dropout_prob=mlp_drop if mlp_drop > 0 else None,
+                compile=torch_compile,
+                checkpoint_blocks=checkpoint_blocks,
             )
         else:
             self.net = ConditionalLGATr(
@@ -236,6 +248,8 @@ class LGATrClassifier(nn.Module):
                 crossattention={"num_heads": num_heads},
                 mlp={},
                 dropout_prob=mlp_drop if mlp_drop > 0 else None,
+                compile=torch_compile,
+                checkpoint_blocks=checkpoint_blocks,
             )
 
         # Readout width: scalar stream + the mv grade-0 scalar, per token. The
@@ -288,6 +302,8 @@ class LGATrGenerator(nn.Module):
         mlp_drop=0.1,
         num_classes=2,
         skip_pid=False,
+        torch_compile=False,
+        checkpoint_blocks=False,
     ):
         super().__init__()
         self.num_classes = num_classes
@@ -309,6 +325,8 @@ class LGATrGenerator(nn.Module):
                 hidden_s_channels=hidden_s_channels,
                 num_heads=num_heads,
                 dropout_prob=mlp_drop if mlp_drop > 0 else None,
+                compile=torch_compile,
+                checkpoint_blocks=checkpoint_blocks,
             )
         else:
             self.net = LGATr(
@@ -322,6 +340,8 @@ class LGATrGenerator(nn.Module):
                 attention={"num_heads": num_heads},
                 mlp={},
                 dropout_prob=mlp_drop if mlp_drop > 0 else None,
+                compile=torch_compile,
+                checkpoint_blocks=checkpoint_blocks,
             )
 
     def forward(self, mv, s, mask, roles, y, fourmomenta):
@@ -370,6 +390,8 @@ class LGATrBody(nn.Module):
         beam_mirror=True,
         spurion_scale=1.0,
         momentum_scale=MOMENTUM_SCALE,
+        torch_compile=False,
+        checkpoint_blocks=False,
     ):
         super().__init__()
         self.input_dim = input_dim
@@ -420,6 +442,8 @@ class LGATrBody(nn.Module):
                 hidden_s_channels=hidden_s_channels,
                 num_heads=num_heads,
                 dropout_prob=mlp_drop if mlp_drop > 0 else None,
+                compile=torch_compile,
+                checkpoint_blocks=checkpoint_blocks,
             )
         else:
             self.net = LGATr(
@@ -433,6 +457,8 @@ class LGATrBody(nn.Module):
                 attention={"num_heads": num_heads},
                 mlp={},
                 dropout_prob=mlp_drop if mlp_drop > 0 else None,
+                compile=torch_compile,
+                checkpoint_blocks=checkpoint_blocks,
             )
 
     def forward(self, x, mask, cond=None, pid=None, add_info=None, time=None):

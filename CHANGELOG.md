@@ -81,6 +81,10 @@ flow-matching velocity loss.
   fine-tune checkpoint filter no longer drops lgatr `linear_out.*` weights;
   classifier readout consumes the head's mv output so DDP sees no unused
   parameters.
+- **`--compile` / `--checkpoint-blocks`** (train/evaluate): lgatr's
+  `compile` (torch.compile of the blocks) and `checkpoint_blocks` (gradient
+  checkpointing, less memory at ~30% more time) are threaded through the body
+  and both heads.
 
 ### Removed (L-GATr adaptation)
 

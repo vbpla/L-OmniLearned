@@ -146,6 +146,8 @@ def run(
     spurion_scale: float = 1.0,
     momentum_scale: float = 20.0,
     network: str = "lgatr",
+    torch_compile: bool = False,
+    checkpoint_blocks: bool = False,
 ):
     local_rank, rank, size = ddp_setup()
 
@@ -168,6 +170,8 @@ def run(
         beam_mirror=beam_mirror,
         spurion_scale=spurion_scale,
         momentum_scale=momentum_scale,
+        torch_compile=torch_compile,
+        checkpoint_blocks=checkpoint_blocks,
         **model_params,
     )
 

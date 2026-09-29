@@ -85,6 +85,12 @@ def train(
     mlp_drop: float = typer.Option(0.0, help="Dropout for mlp layers"),
     feature_drop: float = typer.Option(0.0, help="Dropout for input features"),
     num_workers: int = typer.Option(16, help="Number of workers for data loading"),
+    torch_compile: bool = typer.Option(
+        False, "--compile/--no-compile", help="torch.compile the L-GATr blocks (large activation saving)"
+    ),
+    checkpoint_blocks: bool = typer.Option(
+        False, help="Gradient-checkpoint the L-GATr blocks (less memory, ~30%% slower)"
+    ),
 ):
     run_training(
         outdir,
@@ -131,6 +137,8 @@ def train(
         spurion_scale,
         momentum_scale,
         network,
+        torch_compile,
+        checkpoint_blocks,
     )
 
 
@@ -186,6 +194,12 @@ def evaluate(
         False, help="Clip input dataset to be within R=0.8 and atl least 500 MeV"
     ),
     num_workers: int = typer.Option(16, help="Number of workers for data loading"),
+    torch_compile: bool = typer.Option(
+        False, "--compile/--no-compile", help="torch.compile the L-GATr blocks (large activation saving)"
+    ),
+    checkpoint_blocks: bool = typer.Option(
+        False, help="Gradient-checkpoint the L-GATr blocks (less memory, ~30%% slower)"
+    ),
 ):
     run_evaluation(
         indir,
@@ -214,6 +228,8 @@ def evaluate(
         spurion_scale,
         momentum_scale,
         network,
+        torch_compile,
+        checkpoint_blocks,
     )
 
 
