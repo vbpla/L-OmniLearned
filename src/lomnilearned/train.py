@@ -53,6 +53,7 @@ def train_step(
     gscaler=None,
     ema_model=None,
     ema_decay=0.9999,
+    clip_grad=1.0,
 ):
     model.train()
 
@@ -97,12 +98,12 @@ def train_step(
         if use_amp and gscaler is not None:
             gscaler.scale(loss).backward()
             gscaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=clip_grad)
             gscaler.step(optimizer)
             gscaler.update()
         else:
             loss.backward()  # Backward pass
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), clip_grad)
             optimizer.step()  # Update parameters
         scheduler.step()
 
@@ -193,6 +194,7 @@ def train_model(
     run=None,
     ema_model=None,
     ema_decay=0.999,
+    clip_grad=1.0,
 ):
     checkpoint_name = get_checkpoint_name(save_tag)
 
@@ -227,6 +229,7 @@ def train_model(
             gscaler=gscaler,
             ema_model=ema_model,
             ema_decay=ema_decay,
+            clip_grad=clip_grad,
         )
         val_logs = val_step(
             model,
@@ -341,6 +344,7 @@ def run(
     network: str = "lgatr",
     torch_compile: bool = False,
     checkpoint_blocks: bool = False,
+    clip_grad: float = 1.0,
 ):
     local_rank, rank, size = ddp_setup()
 
@@ -551,6 +555,7 @@ def run(
         use_amp=use_amp,
         run=run,
         ema_model=ema_model,
+        clip_grad=clip_grad,
     )
 
     dist.destroy_process_group()

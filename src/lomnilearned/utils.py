@@ -40,6 +40,20 @@ def get_model_parameters(model_size):
         model_dict["hidden_mv_channels"] = 64
         model_dict["hidden_s_channels"] = 128
         model_dict["mlp_ratio"] = 2
+
+    elif model_size == "reference":
+        # L-GATr paper tagging network (Table 9, lorentz-gatr gatr_tagging.yaml):
+        # one 12-block stack, a single global token and a linear readout
+        model_dict["num_transformers"] = 12
+        model_dict["num_transformers_head"] = 0
+        model_dict["num_tokens"] = 1
+        model_dict["num_heads"] = 8
+        model_dict["hidden_mv_channels"] = 16
+        model_dict["hidden_s_channels"] = 32
+        model_dict["mlp_ratio"] = 2
+        model_dict["attn_ratio"] = 2
+        model_dict["head_scale"] = True
+        model_dict["block_mlp_ratio"] = 2
     else:
         raise ValueError(f"Invalid model size: {model_size}")
 

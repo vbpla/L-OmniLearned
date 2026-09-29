@@ -29,6 +29,13 @@ from lomnilearned.embedding import (
 )
 
 
+def block_configs(num_heads, attn_ratio=1, head_scale=False, block_mlp_ratio=None):
+    # attention and MLP configs shared by every L-GATr stack; None keeps lgatr's MLP default
+    attention = {"num_heads": num_heads, "attn_ratio": attn_ratio, "head_scale": head_scale}
+    mlp = {} if block_mlp_ratio is None else {"mlp_ratio": block_mlp_ratio}
+    return attention, mlp
+
+
 def attn_mask_kwargs(mask):
     if mask.dim() == 3:
         mask = mask.squeeze(-1)
@@ -55,6 +62,9 @@ class LOmniLearned(nn.Module):
         num_tokens=4,
         num_heads=4,
         mlp_ratio=2,
+        attn_ratio=1,
+        head_scale=False,
+        block_mlp_ratio=None,
         norm_layer=DynamicTanh,
         act_layer=nn.GELU,
         mlp_drop=0.0,
@@ -78,6 +88,19 @@ class LOmniLearned(nn.Module):
             raise ValueError(f"Mode '{self.mode}' not supported.")
         if network not in ["lgatr", "lgatr_slim"]:
             raise ValueError(f"Network '{network}' not supported.")
+        if network == "lgatr_slim" and (
+            attn_ratio != 1 or head_scale or block_mlp_ratio is not None
+        ):
+            raise ValueError(
+                "attn_ratio, head_scale and block_mlp_ratio are only supported for network 'lgatr'"
+            )
+        if self.mode in ["generator", "pretrain"] and num_transformers_head == 0:
+            raise ValueError("The generator head needs num_transformers_head > 0.")
+        blocks = {
+            "attn_ratio": attn_ratio,
+            "head_scale": head_scale,
+            "block_mlp_ratio": block_mlp_ratio,
+        }
 
         self.body = LGATrBody(
             input_dim,
@@ -104,6 +127,7 @@ class LOmniLearned(nn.Module):
             momentum_scale=momentum_scale,
             torch_compile=torch_compile,
             checkpoint_blocks=checkpoint_blocks,
+            **blocks,
         )
 
         self.num_add = self.body.num_add
@@ -128,6 +152,7 @@ class LOmniLearned(nn.Module):
                 num_classes=num_classes,
                 torch_compile=torch_compile,
                 checkpoint_blocks=checkpoint_blocks,
+                **blocks,
             )
 
         if use_generator:
@@ -143,6 +168,7 @@ class LOmniLearned(nn.Module):
                 skip_pid=(num_classes == 1),
                 torch_compile=torch_compile,
                 checkpoint_blocks=checkpoint_blocks,
+                **blocks,
             )
 
         self.initialize_weights()
@@ -195,6 +221,9 @@ class LGATrClassifier(nn.Module):
     stream (self-attention unmasked, all tokens are real); the remaining items
     are the read-only condition (padding-masked cross-attention). Logits come
     from the flattened token scalar outputs through the invariant fc/out layers.
+
+    With num_transformers=0 there is no head stack: the logits are a linear map
+    of the body's token invariants, as in the L-GATr paper's tagger.
     """
 
     def __init__(
@@ -205,6 +234,9 @@ class LGATrClassifier(nn.Module):
         num_transformers=2,
         num_heads=4,
         mlp_ratio=2,
+        attn_ratio=1,
+        head_scale=False,
+        block_mlp_ratio=None,
         norm_layer=DynamicTanh,
         act_layer=nn.GELU,
         mlp_drop=0.1,
@@ -216,6 +248,14 @@ class LGATrClassifier(nn.Module):
         super().__init__()
         self.num_tokens = num_tokens
         self.slim = network == "lgatr_slim"
+        attention, mlp = block_configs(num_heads, attn_ratio, head_scale, block_mlp_ratio)
+
+        if num_transformers == 0:
+            self.net = None
+            readout_channels = (hidden_s_channels + hidden_mv_channels) * self.num_tokens
+            self.fc = nn.Identity()
+            self.out = nn.Linear(readout_channels, num_classes)
+            return
 
         if self.slim:
             self.net = ConditionalLGATrSlim(
@@ -244,9 +284,9 @@ class LGATrClassifier(nn.Module):
                 s_channels_cond=hidden_s_channels,
                 out_s_channels=hidden_s_channels,
                 hidden_s_channels=hidden_s_channels,
-                attention={"num_heads": num_heads},
-                crossattention={"num_heads": num_heads},
-                mlp={},
+                attention=attention,
+                crossattention=attention,
+                mlp=mlp,
                 dropout_prob=mlp_drop if mlp_drop > 0 else None,
                 compile=torch_compile,
                 checkpoint_blocks=checkpoint_blocks,
@@ -267,13 +307,16 @@ class LGATrClassifier(nn.Module):
 
     def forward(self, mv, s, mask, roles):
         num_tokens = roles["tokens"]
-        out_mv, out_s = self.net(
-            mv[:, :num_tokens],
-            mv[:, num_tokens:],
-            scalars=s[:, :num_tokens],
-            scalars_cond=s[:, num_tokens:],
-            crossattn_kwargs=attn_mask_kwargs(mask[:, num_tokens:]),
-        )
+        if self.net is None:
+            out_mv, out_s = mv[:, :num_tokens], s[:, :num_tokens]
+        else:
+            out_mv, out_s = self.net(
+                mv[:, :num_tokens],
+                mv[:, num_tokens:],
+                scalars=s[:, :num_tokens],
+                scalars_cond=s[:, num_tokens:],
+                crossattn_kwargs=attn_mask_kwargs(mask[:, num_tokens:]),
+            )
         if self.slim:
             invariant = out_mv[..., 0] ** 2 - (out_mv[..., 1:] ** 2).sum(-1)
         else:
@@ -299,6 +342,9 @@ class LGATrGenerator(nn.Module):
         hidden_mv_channels=16,
         num_transformers=2,
         num_heads=4,
+        attn_ratio=1,
+        head_scale=False,
+        block_mlp_ratio=None,
         mlp_drop=0.1,
         num_classes=2,
         skip_pid=False,
@@ -309,6 +355,7 @@ class LGATrGenerator(nn.Module):
         self.num_classes = num_classes
         self.skip_pid = skip_pid
         self.slim = network == "lgatr_slim"
+        attention, mlp = block_configs(num_heads, attn_ratio, head_scale, block_mlp_ratio)
 
         in_s_channels = hidden_s_channels
         if not self.skip_pid:
@@ -337,8 +384,8 @@ class LGATrGenerator(nn.Module):
                 in_s_channels=in_s_channels,
                 out_s_channels=output_size,
                 hidden_s_channels=hidden_s_channels,
-                attention={"num_heads": num_heads},
-                mlp={},
+                attention=attention,
+                mlp=mlp,
                 dropout_prob=mlp_drop if mlp_drop > 0 else None,
                 compile=torch_compile,
                 checkpoint_blocks=checkpoint_blocks,
@@ -390,6 +437,9 @@ class LGATrBody(nn.Module):
         beam_mirror=True,
         spurion_scale=1.0,
         momentum_scale=MOMENTUM_SCALE,
+        attn_ratio=1,
+        head_scale=False,
+        block_mlp_ratio=None,
         torch_compile=False,
         checkpoint_blocks=False,
     ):
@@ -431,6 +481,7 @@ class LGATrBody(nn.Module):
         if self.use_time:
             in_s_channels += time_embed_dim
 
+        attention, mlp = block_configs(num_heads, attn_ratio, head_scale, block_mlp_ratio)
         if self.slim:
             self.net = LGATrSlim(
                 num_blocks=num_transformers,
@@ -454,8 +505,8 @@ class LGATrBody(nn.Module):
                 in_s_channels=in_s_channels,
                 out_s_channels=hidden_s_channels,
                 hidden_s_channels=hidden_s_channels,
-                attention={"num_heads": num_heads},
-                mlp={},
+                attention=attention,
+                mlp=mlp,
                 dropout_prob=mlp_drop if mlp_drop > 0 else None,
                 compile=torch_compile,
                 checkpoint_blocks=checkpoint_blocks,

@@ -31,7 +31,9 @@ def train(
         4,
         help="Number of input kinematic features (not considering PID or additional features)",
     ),
-    size: str = typer.Option("small", "--size", "-s", help="Model size"),
+    size: str = typer.Option(
+        "small", "--size", "-s", help="Model size: small, medium, large or reference"
+    ),
     conditional: bool = typer.Option(False, help="Use global conditional features"),
     num_cond: int = typer.Option(3, help="Number of global conditioning features"),
     use_pid: bool = typer.Option(False, help="Use particle ID for training"),
@@ -91,6 +93,7 @@ def train(
     checkpoint_blocks: bool = typer.Option(
         False, help="Gradient-checkpoint the L-GATr blocks (less memory, ~30%% slower)"
     ),
+    clip_grad: float = typer.Option(1.0, help="Gradient-norm clipping threshold"),
 ):
     run_training(
         outdir,
@@ -139,6 +142,7 @@ def train(
         network,
         torch_compile,
         checkpoint_blocks,
+        clip_grad=clip_grad,
     )
 
 
@@ -159,7 +163,9 @@ def evaluate(
         4,
         help="Number of input kinematic features (not considering PID or additional features)",
     ),
-    size: str = typer.Option("small", "--size", "-s", help="Model size"),
+    size: str = typer.Option(
+        "small", "--size", "-s", help="Model size: small, medium, large or reference"
+    ),
     conditional: bool = typer.Option(False, help="Use global conditional features"),
     num_cond: int = typer.Option(3, help="Number of global conditioning features"),
     use_pid: bool = typer.Option(False, help="Use particle ID for training"),

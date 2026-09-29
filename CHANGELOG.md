@@ -85,6 +85,14 @@ flow-matching velocity loss.
   `compile` (torch.compile of the blocks) and `checkpoint_blocks` (gradient
   checkpointing, less memory at ~30% more time) are threaded through the body
   and both heads.
+- **`reference` model size** matching the L-GATr paper's tagger (arXiv:2411.00446,
+  Table 9): 12 body blocks, 16 mv / 32 s channels, 8 heads with `attn_ratio=2`
+  and `head_scale`, block MLP ratio 2, one global token, and no head stack —
+  `num_transformers_head=0` makes `LGATrClassifier` a linear readout of the
+  body's token invariants (classifier mode only). `attn_ratio`, `head_scale`
+  and `block_mlp_ratio` are new model options (full `lgatr` only; defaults keep
+  the existing sizes unchanged).
+- **`--clip-grad`** (train): gradient-norm threshold, previously fixed at 1.0.
 
 ### Removed (L-GATr adaptation)
 
