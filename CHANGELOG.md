@@ -93,6 +93,16 @@ flow-matching velocity loss.
   and `block_mlp_ratio` are new model options (full `lgatr` only; defaults keep
   the existing sizes unchanged).
 - **`--clip-grad`** (train): gradient-norm threshold, previously fixed at 1.0.
+- **Condition and time tokens** (`embedding.py`, `network.py`): as in PET, the
+  jet-level conditions (`cond_embed` MLP) and the diffusion time (`MPFourier` +
+  `time_embed` MLP) are embedded to `hidden_s_channels` and each enter as their
+  own item — zero multivector, embedding in a dedicated scalar block — instead
+  of being broadcast as raw channels onto every particle. Items are ordered
+  [CLS tokens | condition tokens | spurions | particles] and `roles` gains a
+  `"conditions"` count. The `--time-embed-dim` CLI default (train and
+  evaluate) rises from 8 to 64 Fourier features. Checkpoints of conditional or
+  generator/pretrain models from before this change no longer load (the body
+  input width changed).
 
 ### Removed (L-GATr adaptation)
 

@@ -53,7 +53,7 @@ def train(
         "classifier", help="Task to run: classifier, generator, pretrain"
     ),
     network: str = typer.Option("lgatr", help="Network variant: lgatr or lgatr_slim"),
-    time_embed_dim: int = typer.Option(8, help="Fourier time-embedding width (generator/pretrain)"),
+    time_embed_dim: int = typer.Option(64, help="Fourier time-embedding width (generator/pretrain)"),
     beam_spurion: str = typer.Option(
         "auto",
         help="Beam spurion type: xyplane, lightlike, spacelike, timelike, or none; "
@@ -184,7 +184,7 @@ def evaluate(
         "classifier", help="Task to run: classifier, generator, pretrain"
     ),
     network: str = typer.Option("lgatr", help="Network variant: lgatr or lgatr_slim"),
-    time_embed_dim: int = typer.Option(8, help="Fourier time-embedding width (generator/pretrain)"),
+    time_embed_dim: int = typer.Option(64, help="Fourier time-embedding width (generator/pretrain)"),
     beam_spurion: str = typer.Option(
         "auto",
         help="Beam spurion type: xyplane, lightlike, spacelike, timelike, or none; "

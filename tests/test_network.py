@@ -41,8 +41,8 @@ def test_body_output_is_dense_and_ordered():
     body = make_body()
     p4 = to_p4(make_batch())
     mv, s, mask, roles = body(p4, p4[..., 0:1] != 0)
-    n_items = roles["tokens"] + roles["spurions"] + roles["particles"]
-    assert roles == {"tokens": 2, "spurions": body.num_add, "particles": 10}
+    n_items = sum(roles.values())
+    assert roles == {"tokens": 2, "conditions": 0, "spurions": body.num_add, "particles": 10}
     assert mv.shape == (3, n_items, 16, 16)  # hidden_mv_channels kept at the interface
     assert s.shape == (3, n_items, 16)
     assert torch.isfinite(mv).all() and torch.isfinite(s).all()

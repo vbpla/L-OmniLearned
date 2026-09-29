@@ -24,7 +24,6 @@ from lomnilearned.diffusion import MPFourier, perturb
 from lomnilearned.embedding import (
     MOMENTUM_SCALE,
     ScalarGroupDropout,
-    broadcast_global,
     embed_jets,
 )
 
@@ -40,6 +39,11 @@ def attn_mask_kwargs(mask):
     if mask.dim() == 3:
         mask = mask.squeeze(-1)
     return {"attn_mask": mask[:, None, None, :]}
+
+
+def broadcast_global(s, glob):
+    # append a per-event vector (B, G) to the scalar channels of every item
+    return torch.cat([s, glob.unsqueeze(1).expand(-1, s.shape[1], -1)], dim=-1)
 
 
 class LOmniLearned(nn.Module):
@@ -398,7 +402,7 @@ class LGATrGenerator(nn.Module):
 
         mv_out, s_out = self.net(mv, scalars=s, **attn_mask_kwargs(mask))
 
-        start = roles["tokens"] + roles["spurions"]
+        start = roles["tokens"] + roles["conditions"] + roles["spurions"]
         particle_mask = mask[:, start:]
         if self.slim:
             v_fourmomenta = mv_out[:, start:].squeeze(-2)
@@ -466,20 +470,38 @@ class LGATrBody(nn.Module):
         )
 
         self.feature_dropout = ScalarGroupDropout(feature_drop)
+        # jet-level conditions and diffusion time are embedded as in PET and
+        # each enter as their own token, in a dedicated block of scalar channels
+        if self.conditional:
+            self.cond_embed = MLP(
+                cond_dim,
+                hidden_s_channels,
+                out_features=hidden_s_channels,
+                act_layer=nn.GELU,
+                norm_layer=DynamicTanh,
+            )
         if self.use_time:
             self.MPFourier = MPFourier(time_embed_dim)
+            self.time_embed = MLP(
+                time_embed_dim,
+                2 * hidden_s_channels,
+                out_features=hidden_s_channels,
+                act_layer=nn.GELU,
+                norm_layer=DynamicTanh,
+                bias=False,
+            )
 
         # Scalar input channels, matching the embed_jets assembly order:
-        # [pid one-hot | add_info | cond | time | token ids]
+        # [pid one-hot | add_info | cond token block | time token block | token ids]
         in_s_channels = num_tokens
         if self.pid:
             in_s_channels += pid_dim
         if self.add_info:
             in_s_channels += add_dim
         if self.conditional:
-            in_s_channels += cond_dim
+            in_s_channels += hidden_s_channels
         if self.use_time:
-            in_s_channels += time_embed_dim
+            in_s_channels += hidden_s_channels
 
         attention, mlp = block_configs(num_heads, attn_ratio, head_scale, block_mlp_ratio)
         if self.slim:
@@ -514,17 +536,18 @@ class LGATrBody(nn.Module):
 
     def forward(self, x, mask, cond=None, pid=None, add_info=None, time=None):
         # x arrives as 4-momenta (E, px, py, pz); see embed_jets
-        time_embed = (
-            self.MPFourier(time) if self.use_time and time is not None else None
-        )
+        condition_embeds = []
+        if self.conditional and cond is not None:
+            condition_embeds.append(self.cond_embed(cond))
+        if self.use_time and time is not None:
+            condition_embeds.append(self.time_embed(self.MPFourier(time)))
         mv, s, mask, roles = embed_jets(
             x,
             mask,
             pid=pid if self.pid else None,
             pid_dim=self.pid_dim,
             add_info=add_info if self.add_info else None,
-            cond=cond if self.conditional else None,
-            time_embed=time_embed,
+            condition_embeds=condition_embeds,
             num_tokens=self.num_tokens,
             beam_spurion=self.beam_spurion,
             add_time_spurion=self.add_time_spurion,

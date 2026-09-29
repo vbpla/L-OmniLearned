@@ -26,11 +26,6 @@ class ScalarGroupDropout(nn.Module):
         return out
 
 
-def broadcast_global(s, glob):
-    # append a per-event vector (B, G) to the scalar channels of every item
-    return torch.cat([s, glob.unsqueeze(1).expand(-1, s.shape[1], -1)], dim=-1)
-
-
 def one_hot_pid(pid, pid_dim):
     # index 0 is the padding pid and maps to the zero vector (padding_idx analogue)
     onehot = F.one_hot(pid.long(), pid_dim).to(torch.get_default_dtype())
@@ -79,6 +74,32 @@ def add_spurions(
     return mv, s, mask, num_spurions
 
 
+def add_condition_tokens(mv, s, mask, embeddings):
+    # prepend one item per per-event embedding (B, E_i): zero multivector, the
+    # embedding in its own block of scalar channels (zero on every other item)
+    batch, num_items, channels, mv_dim = mv.shape
+    if not embeddings:
+        return mv, s, mask, 0
+    base = s.shape[-1]
+    total = sum(e.shape[-1] for e in embeddings)
+    rows, offset = [], 0
+    for e in embeddings:
+        width = e.shape[-1]
+        rows.append(
+            torch.cat(
+                [e.new_zeros(batch, base + offset), e, e.new_zeros(batch, total - offset - width)],
+                dim=-1,
+            )
+        )
+        offset += width
+    num_cond_tokens = len(rows)
+    s = torch.cat([s, s.new_zeros(batch, num_items, total)], dim=-1)
+    s = torch.cat([torch.stack(rows, dim=1).to(s.dtype), s], dim=1)
+    mv = torch.cat([mv.new_zeros(batch, num_cond_tokens, channels, mv_dim), mv], dim=1)
+    mask = torch.cat([mask.new_ones(batch, num_cond_tokens, 1), mask], dim=1)
+    return mv, s, mask, num_cond_tokens
+
+
 def add_global_tokens(mv, s, mask, num_tokens):
     # prepend CLS tokens: zero multivector, identity via one-hot scalar ids widening every item
     batch, num_items, channels, _ = mv.shape
@@ -100,8 +121,7 @@ def embed_jets(
     pid=None,
     pid_dim=9,
     add_info=None,
-    cond=None,
-    time_embed=None,
+    condition_embeds=None,
     num_tokens=4,
     beam_spurion="xyplane",
     add_time_spurion=True,
@@ -114,16 +134,17 @@ def embed_jets(
     """
     Build the L-GATr input streams from a batch of jets.
 
-    Items are ordered [global tokens | spurions | particles]; heads slice with
-    the returned counts. Kinematics arrive as 4-momenta (B, N, 4) in
-    (E, px, py, pz) — callers holding collider variables convert with
-    coords.collider_to_fourmomenta first — with a boolean validity mask
+    Items are ordered [global tokens | condition tokens | spurions | particles];
+    heads slice with the returned counts. Kinematics arrive as 4-momenta
+    (B, N, 4) in (E, px, py, pz) — callers holding collider variables convert
+    with coords.collider_to_fourmomenta first — with a boolean validity mask
     (B, N[, 1]). pid (B, N) and add_info (B, N, num_add) are per-particle;
-    cond (B, C) and time_embed (B, T) are per-event and broadcast to the
-    scalar channels of every item.
+    condition_embeds is a list of already-embedded per-event vectors (B, E_i),
+    e.g. the jet-level conditions and the diffusion time, each becoming its
+    own token.
 
     Returns mv (B, I, 1, 16), s (B, I, S), mask (B, I, 1) bool, and the
-    dict of item counts {"tokens", "spurions", "particles"}.
+    dict of item counts {"tokens", "conditions", "spurions", "particles"}.
     """
     if mask.dim() == fourmomenta.dim() - 1:
         mask = mask.unsqueeze(-1)
@@ -144,10 +165,6 @@ def embed_jets(
         if groups
         else fourmomenta.new_zeros(*fourmomenta.shape[:2], 0)
     )
-    if cond is not None:
-        s = broadcast_global(s, cond)
-    if time_embed is not None:
-        s = broadcast_global(s, time_embed)
     s = s * mask
 
     mv, s, mask, num_spurions = add_spurions(
@@ -160,10 +177,12 @@ def embed_jets(
         spurion_scale=spurion_scale,
         slim=slim,
     )
+    mv, s, mask, num_conditions = add_condition_tokens(mv, s, mask, condition_embeds or [])
     mv, s, mask, num_tokens = add_global_tokens(mv, s, mask, num_tokens)
 
     roles = {
         "tokens": num_tokens,
+        "conditions": num_conditions,
         "spurions": num_spurions,
         "particles": fourmomenta.shape[1],
     }

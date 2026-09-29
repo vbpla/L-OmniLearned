@@ -5,6 +5,7 @@ from lomnilearned.coords import collider_to_fourmomenta
 from lomnilearned.embedding import (
     MOMENTUM_SCALE,
     ScalarGroupDropout,
+    add_condition_tokens,
     add_global_tokens,
     add_spurions,
     embed_jets,
@@ -45,15 +46,14 @@ def test_embed_jets_shapes_and_roles(slim, beam, n_spurions, mv_dim):
         pid=pid,
         pid_dim=9,
         add_info=add_info,
-        cond=cond,
-        time_embed=time_embed,
+        condition_embeds=[cond, time_embed],
         beam_spurion=beam,
         slim=slim,
     )
-    n_items = roles["tokens"] + roles["spurions"] + roles["particles"]
-    assert roles == {"tokens": 4, "spurions": n_spurions, "particles": 10}
+    n_items = sum(roles.values())
+    assert roles == {"tokens": 4, "conditions": 2, "spurions": n_spurions, "particles": 10}
     assert mv.shape == (3, n_items, 1, mv_dim)
-    # scalar width: 9 (pid) + 2 (add) + 3 (cond) + 5 (time) + 4 (token ids)
+    # scalar width: 9 (pid) + 2 (add) + 3 (cond block) + 5 (time block) + 4 (token ids)
     assert s.shape == (3, n_items, 23)
     assert mask.shape == (3, n_items, 1) and mask.dtype == torch.bool
 
@@ -73,15 +73,32 @@ def test_padded_particles_stay_zero_and_masked(slim, beam):
     x = make_batch()
     cond = torch.rand(x.shape[0], 3)
     mv, s, mask, roles = embed_jets(
-        x, x[..., 0:1] != 0, cond=cond, beam_spurion=beam, slim=slim
+        x, x[..., 0:1] != 0, condition_embeds=[cond], beam_spurion=beam, slim=slim
     )
-    start = roles["tokens"] + roles["spurions"]
+    start = roles["tokens"] + roles["conditions"] + roles["spurions"]
     assert torch.all(mv[:, start:][:, -3:] == 0)
-    # broadcast globals must not leak into padded slots
     assert torch.all(s[:, start:][:, -3:] == 0)
     assert torch.all(~mask[:, start:][:, -3:])
-    # tokens and spurions are always valid
+    # tokens, condition tokens and spurions are always valid
     assert torch.all(mask[:, :start])
+
+
+def test_condition_tokens_own_their_channel_blocks():
+    x = make_batch()
+    pid = torch.randint(1, 9, x.shape[:2])
+    cond, time_embed = torch.rand(x.shape[0], 3), torch.rand(x.shape[0], 5)
+    mv, s, _, roles = embed_jets(
+        x, x[..., 0:1] != 0, pid=pid, condition_embeds=[cond, time_embed], num_tokens=2
+    )
+    tok, cnd = roles["tokens"], roles["conditions"]
+    # layout: [pid 9 | cond 3 | time 5 | token ids 2]
+    assert torch.all(mv[:, tok : tok + cnd] == 0)
+    torch.testing.assert_close(s[:, tok, 9:12], cond)
+    torch.testing.assert_close(s[:, tok + 1, 12:17], time_embed)
+    assert torch.all(s[:, tok, 12:] == 0) and torch.all(s[:, tok + 1, :12] == 0)
+    # no other item carries the condition or time channels
+    others = torch.cat([s[:, :tok], s[:, tok + cnd :]], dim=1)
+    assert torch.all(others[..., 9:17] == 0)
 
 
 def test_spurions_are_unscaled_references():
@@ -129,9 +146,11 @@ def test_add_spurions_and_tokens_compose():
     mask = torch.ones(2, 5, 1, dtype=torch.bool)
     mv, s, mask, n_sp = add_spurions(mv, s, mask, beam_spurion="lightlike")
     assert n_sp == 3  # two beams + time
+    mv, s, mask, n_cond = add_condition_tokens(mv, s, mask, [torch.rand(2, 4)])
+    assert n_cond == 1
     mv, s, mask, n_tok = add_global_tokens(mv, s, mask, num_tokens=2)
-    assert mv.shape == (2, 10, 1, 16)
-    assert s.shape == (2, 10, 9)
+    assert mv.shape == (2, 11, 1, 16)
+    assert s.shape == (2, 11, 13)
 
 
 def test_one_hot_pid_padding_row_is_zero():
