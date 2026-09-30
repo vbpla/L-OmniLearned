@@ -219,3 +219,96 @@ def test_beamless_spurion_not_overridden_by_auto(beamless):
     body = make_body(beam_spurion=beamless)
     assert body.beam_spurion is None
     assert body.num_add == 1  # time reference only
+
+
+def make_local_block(local_int=False, K=4):
+    from lomnilearned.layers import LocalEmbeddingBlock
+
+    torch.manual_seed(0)
+    return LocalEmbeddingBlock(
+        hidden_v_channels=2, hidden_s_channels=8, out_v_channels=3,
+        out_s_channels=6, num_heads=2, num_blocks=1, K=K, local_int=local_int,
+    ).eval()
+
+
+@pytest.mark.parametrize("local_int", [False, True])
+def test_local_block_scalars_are_pets_features(local_int):
+    # the scalars reaching the network match an independent re-implementation of
+    # PET's LocalEmbeddingBlock inputs (shifted-coordinate kNN, self dropped)
+    from lomnilearned.coords import fourmomenta_to_collider
+    from lomnilearned.layers import get_dr, get_kt, get_mass
+
+    block, K = make_local_block(local_int), 4
+    captured = {}
+    block.net.register_forward_hook(lambda m, args, kwargs, out: captured.update(kwargs), with_kwargs=True)
+    p4 = to_p4(make_batch())
+    mask = p4[..., 0:1] != 0
+    block(p4, mask)
+
+    x = fourmomenta_to_collider(p4, mask)
+    points = 999.0 * (~mask).float() + x[..., :2]
+    dist = ((points.unsqueeze(2) - points.unsqueeze(1)) ** 2).sum(-1)
+    idx = torch.topk(-dist, k=K + 1, dim=-1).indices[:, :, 1:]
+    x_j = torch.gather(x.unsqueeze(1).expand(-1, 10, -1, -1), 2, idx.unsqueeze(-1).expand(-1, -1, -1, 4))
+    x_i = x.unsqueeze(2).expand_as(x_j)
+    m_j = torch.gather(mask.squeeze(-1).unsqueeze(1).expand(-1, 10, -1), 2, idx).unsqueeze(-1)
+    expected = x_i - x_j
+    if local_int:
+        expected = torch.cat(
+            [expected, get_mass(x_i, x_j, m_j, is_log=True), get_dr(x_i, x_j, m_j, is_log=True),
+             get_kt(x_i, x_j, m_j, is_log=True)], -1
+        )
+    expected = (expected * m_j).reshape(30, K, -1)
+    valid = mask.squeeze(-1).reshape(30)  # padded centres differ only by tie-breaking
+    torch.testing.assert_close(captured["scalars"][valid], expected[valid], atol=1e-5, rtol=1e-5)
+
+
+@pytest.mark.parametrize("local_int", [False, True])
+def test_local_block_shapes_and_padding(local_int):
+    block = make_local_block(local_int)
+    p4 = to_p4(make_batch())
+    mask = p4[..., 0:1] != 0
+    v, s = block(p4, mask)
+    assert v.shape == (3, 10, 3, 4) and s.shape == (3, 10, 6)
+    assert torch.isfinite(v).all() and torch.isfinite(s).all()
+    assert torch.all(v[:, -3:] == 0) and torch.all(s[:, -3:] == 0)
+
+
+def test_local_block_ignores_padding_and_short_jets():
+    block = make_local_block(K=4)
+    p4 = to_p4(make_batch())  # 7 real particles, 3 padded slots
+    mask = p4[..., 0:1] != 0
+    mv, s = block(p4, mask)
+    # extra padded slots never enter a neighbourhood: real outputs are unchanged
+    p4_pad = torch.cat([p4, torch.zeros(3, 5, 4)], dim=1)
+    mv_pad, s_pad = block(p4_pad, p4_pad[..., 0:1] != 0)
+    torch.testing.assert_close(s_pad[:, :7], s[:, :7], atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(mv_pad[:, :7], mv[:, :7], atol=1e-5, rtol=1e-5)
+    # jets shorter than K + 1 slots
+    short = to_p4(make_batch(npart=3))
+    mv, s = block(short, short[..., 0:1] != 0)
+    assert s.shape == (3, 3, 6) and torch.isfinite(s).all()
+
+
+def test_body_with_local_block_feeds_extra_mv_channels():
+    body = make_body(use_local=True, num_transf_local=1, K=4)
+    p4 = to_p4(make_batch())
+    mv, s, _, _ = body(p4, p4[..., 0:1] != 0)
+    assert torch.isfinite(mv).all() and torch.isfinite(s).all()
+    # particle multivector + the block's max(hidden_mv // 4, 1) = 4 channels
+    assert body.net.linear_in._in_mv_channels == 1 + 4
+
+
+@pytest.mark.parametrize("mode", ["classifier", "generator"])
+def test_local_block_trains_end_to_end(mode):
+    torch.manual_seed(0)
+    model = LOmniLearned(
+        input_dim=4, mode=mode, num_classes=2, hidden_s_channels=16,
+        num_transformers=1, num_transformers_head=1, num_tokens=2, num_heads=2,
+        use_local=True, local_int=True, K=4,
+    )
+    x = make_batch()
+    out = model(x, torch.randint(0, 2, (3,)))
+    loss = out["y_pred"].sum() if mode == "classifier" else (out["z_pred"] - out["v"]).pow(2).mean()
+    loss.backward()
+    assert all(p.grad is not None for p in model.body.local_physics.parameters())

@@ -94,6 +94,13 @@ def train(
         False, help="Gradient-checkpoint the L-GATr blocks (less memory, ~30%% slower)"
     ),
     clip_grad: float = typer.Option(1.0, help="Gradient-norm clipping threshold"),
+    use_local: bool = typer.Option(
+        False, "--local/--no-local", help="Add PET's k-nearest-neighbour local embedding block"
+    ),
+    local_interaction: bool = typer.Option(
+        False, help="Add PET's pair features (log m, log dR, log kT) to the local block"
+    ),
+    k: int = typer.Option(10, "--k", help="Number of neighbours in the local block"),
 ):
     run_training(
         outdir,
@@ -143,6 +150,9 @@ def train(
         torch_compile,
         checkpoint_blocks,
         clip_grad=clip_grad,
+        use_local=use_local,
+        local_interaction=local_interaction,
+        k=k,
     )
 
 
@@ -206,6 +216,13 @@ def evaluate(
     checkpoint_blocks: bool = typer.Option(
         False, help="Gradient-checkpoint the L-GATr blocks (less memory, ~30%% slower)"
     ),
+    use_local: bool = typer.Option(
+        False, "--local/--no-local", help="Add PET's k-nearest-neighbour local embedding block"
+    ),
+    local_interaction: bool = typer.Option(
+        False, help="Add PET's pair features (log m, log dR, log kT) to the local block"
+    ),
+    k: int = typer.Option(10, "--k", help="Number of neighbours in the local block"),
 ):
     run_evaluation(
         indir,
@@ -236,6 +253,9 @@ def evaluate(
         network,
         torch_compile,
         checkpoint_blocks,
+        use_local=use_local,
+        local_interaction=local_interaction,
+        k=k,
     )
 
 

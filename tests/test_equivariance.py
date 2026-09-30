@@ -9,6 +9,7 @@ from lomnilearned.coords import (
     fourmomenta_to_collider,
 )
 from lomnilearned.diffusion import network_wrapper
+from lomnilearned.layers import LocalEmbeddingBlock
 from lomnilearned.network import LOmniLearned, LGATrBody
 
 
@@ -52,7 +53,7 @@ def boost_collider(x, boost):
     return fourmomenta_to_collider(p4 @ boost.T, p4[..., 0:1] != 0)
 
 
-def make_body(spurion_scale, network="lgatr"):
+def make_body(spurion_scale, network="lgatr", **kwargs):
     torch.manual_seed(0)
     return (
         LGATrBody(
@@ -64,13 +65,14 @@ def make_body(spurion_scale, network="lgatr"):
             num_tokens=2,
             mlp_drop=0.0,
             spurion_scale=spurion_scale,
+            **kwargs,
         )
         .double()
         .eval()
     )
 
 
-def make_classifier(spurion_scale, network="lgatr"):
+def make_classifier(spurion_scale, network="lgatr", **kwargs):
     torch.manual_seed(0)
     return (
         LOmniLearned(
@@ -84,6 +86,7 @@ def make_classifier(spurion_scale, network="lgatr"):
             num_tokens=2,
             num_heads=2,
             spurion_scale=spurion_scale,
+            **kwargs,
         )
         .double()
         .eval()
@@ -181,3 +184,55 @@ def test_generator_scalar_velocities_invariant_under_boosts(network):
     torch.testing.assert_close(
         v_boosted[..., SCALAR_DIMS], v[..., SCALAR_DIMS], atol=1e-8, rtol=1e-8
     )
+
+
+def beam_rotation(angle=0.7):
+    r = torch.eye(4, dtype=torch.float64)
+    c, s = torch.cos(torch.tensor(angle)), torch.sin(torch.tensor(angle))
+    r[1, 1], r[1, 2], r[2, 1], r[2, 2] = c, -s, s, c
+    return r
+
+
+def make_local_block(local_int):
+    torch.manual_seed(0)
+    return LocalEmbeddingBlock(
+        hidden_v_channels=2, hidden_s_channels=8, out_v_channels=2,
+        out_s_channels=6, num_heads=2, num_blocks=1, K=3, local_int=local_int,
+    ).double().eval()
+
+
+@pytest.mark.parametrize("local_int", [False, True])
+def test_local_block_equivariant_under_beam_rotations(local_int):
+    # PET's lab-frame features keep rotations about the beam: invariant scalars,
+    # vectors rotated along
+    block = make_local_block(local_int)
+    p4 = to_p4(make_physical_batch())
+    mask = p4[..., 0:1] != 0
+    v, s = block(p4, mask)
+    v_r, s_r = block(p4 @ beam_rotation().T, mask)
+    # ~1e-9 rounding from the clamped arctanh in fourmomenta_to_collider
+    torch.testing.assert_close(s_r, s, atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(v_r, v @ beam_rotation().T, atol=1e-6, rtol=1e-6)
+    assert torch.all(s[:, -2:] == 0) and torch.all(v[:, -2:] == 0)
+
+
+@pytest.mark.parametrize("local_int", [False, True])
+def test_local_block_breaks_general_boosts(local_int):
+    # the lab-frame scalars (log E, deta, ...) change under a general boost, so the
+    # block is not Lorentz-equivariant; this documents the intended breaking
+    block = make_local_block(local_int)
+    p4 = to_p4(make_physical_batch())
+    mask = p4[..., 0:1] != 0
+    s = block(p4, mask)[1]
+    assert not torch.allclose(block(p4 @ lorentz_boost().T, mask)[1], s, atol=1e-4)
+
+
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_body_with_local_block_invariant_under_beam_rotations(network):
+    # the whole body keeps the rotations about the beam that the block and the
+    # spurions both respect
+    body = make_body(spurion_scale=1.0, network=network, use_local=True, K=3)
+    p4 = to_p4(make_physical_batch())
+    mask = p4[..., 0:1] != 0
+    s = body(p4, mask)[1]
+    torch.testing.assert_close(body(p4 @ beam_rotation().T, mask)[1], s, atol=1e-6, rtol=1e-6)

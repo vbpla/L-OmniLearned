@@ -115,6 +115,29 @@ flow-matching velocity loss.
   E < pT, which `collider_to_fourmomenta` clamps, hiding their log E from the
   network. `base_name` fixes upstream's exact-name match, under which
   `jetnet150`/`jetnet30` never reached the JetNet moments.
+- **PET local embedding block through an L-GATr-slim, optional** (`layers.py`,
+  `network.py`): PET's `LocalEmbeddingBlock` keeps its neighbourhoods and
+  features but replaces its MLP and `AttBlock`s with a small L-GATr-slim. Each
+  particle's K nearest neighbours are chosen by distance in (deta, dphi), as in
+  PET's jet runs (upstream's `--num-coord` is 2 for every jet dataset and only
+  3 for its 3D cosmology/MicroBooNE point clouds, so it is fixed here). The
+  neighbourhood network gets PET's features as scalars — centre-minus-neighbour
+  differences of (deta, dphi, log pT, log E), plus log m, log dR and log kT
+  (restored `get_mass`, `get_dr`, `get_kt`) with `--local-interaction` (off by
+  default, as in upstream's CLI and its `pretrain_s/m/l` runs) — and the
+  centre, neighbour and jet momenta as vectors. Averaging over the neighbours
+  gives per-particle scalars (an extra scalar input group, dropped with
+  `--feature-drop` like PET's `local_drop`) and 4-vectors (extra body input
+  channels, embedded as multivectors for the full L-GATr). PET's features are
+  lab-frame quantities, so with the block on the model respects only rotations
+  about the beam: the full-Lorentz equivariance tests run without it, and new
+  tests check the beam-rotation symmetry and that the scalar inputs equal an
+  independent re-implementation of PET's. Upstream enables its block through
+  the presets only; here `--local/--no-local` toggles it (default off), with
+  `--local-interaction` and `--k`. The block's depth follows
+  `num_transformers_head`, its widths are a quarter of the body's vector and
+  half its scalar channels, and it honours `--compile` and
+  `--checkpoint-blocks`.
 
 ### Removed (L-GATr adaptation)
 

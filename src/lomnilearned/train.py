@@ -345,6 +345,9 @@ def run(
     torch_compile: bool = False,
     checkpoint_blocks: bool = False,
     clip_grad: float = 1.0,
+    use_local: bool = False,
+    local_interaction: bool = False,
+    k: int = 10,
 ):
     local_rank, rank, size = ddp_setup()
 
@@ -372,6 +375,9 @@ def run(
         torch_compile=torch_compile,
         checkpoint_blocks=checkpoint_blocks,
         dataset=dataset,
+        use_local=use_local,
+        local_int=local_interaction,
+        K=k,
         **model_params,
     )
 

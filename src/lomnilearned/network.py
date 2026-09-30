@@ -14,6 +14,7 @@ from lgatr import (
 from lomnilearned.layers import (
     MLP,
     DynamicTanh,
+    LocalEmbeddingBlock,
 )
 from lomnilearned.coords import (
     SCALAR_DIMS,
@@ -82,6 +83,9 @@ class LOmniLearned(nn.Module):
         torch_compile=False,
         checkpoint_blocks=False,
         dataset="top",
+        use_local=False,
+        local_int=False,
+        K=10,
     ):
         super().__init__()
         self.mode = mode
@@ -133,6 +137,10 @@ class LOmniLearned(nn.Module):
             momentum_scale=momentum_scale,
             torch_compile=torch_compile,
             checkpoint_blocks=checkpoint_blocks,
+            use_local=use_local,
+            local_int=local_int,
+            K=K,
+            num_transf_local=num_transformers_head,
             **blocks,
         )
 
@@ -448,9 +456,14 @@ class LGATrBody(nn.Module):
         block_mlp_ratio=None,
         torch_compile=False,
         checkpoint_blocks=False,
+        use_local=False,
+        local_int=False,
+        K=10,
+        num_transf_local=2,
     ):
         super().__init__()
         self.input_dim = input_dim
+        self.use_local = use_local
         self.use_time = use_time
         self.conditional = conditional
         self.pid = pid
@@ -472,6 +485,28 @@ class LGATrBody(nn.Module):
         )
 
         self.feature_dropout = ScalarGroupDropout(feature_drop)
+        in_mv_channels = 1
+        if self.use_local:
+            # PET's k-nearest-neighbour block through an L-GATr-slim: its scalars
+            # are an extra scalar input group, its 4-vectors extra (multi)vector
+            # channels
+            local_mv_channels = max(hidden_mv_channels // 4, 1)
+            self.local_physics = LocalEmbeddingBlock(
+                hidden_v_channels=local_mv_channels,
+                hidden_s_channels=max(hidden_s_channels // 2, 1),
+                out_v_channels=local_mv_channels,
+                out_s_channels=hidden_s_channels,
+                num_heads=num_heads,
+                num_blocks=num_transf_local,
+                K=K,
+                local_int=local_int,
+                momentum_scale=momentum_scale,
+                dropout_prob=mlp_drop if mlp_drop > 0 else None,
+                feature_drop=feature_drop,
+                torch_compile=torch_compile,
+                checkpoint_blocks=checkpoint_blocks,
+            )
+            in_mv_channels += local_mv_channels
         # jet-level conditions and diffusion time are embedded as in PET and
         # each enter as their own token, in a dedicated block of scalar channels
         if self.conditional:
@@ -494,12 +529,14 @@ class LGATrBody(nn.Module):
             )
 
         # Scalar input channels, matching the embed_jets assembly order:
-        # [pid one-hot | add_info | cond token block | time token block | token ids]
+        # [pid one-hot | add_info | local | cond token block | time token block | token ids]
         in_s_channels = num_tokens
         if self.pid:
             in_s_channels += pid_dim
         if self.add_info:
             in_s_channels += add_dim
+        if self.use_local:
+            in_s_channels += hidden_s_channels
         if self.conditional:
             in_s_channels += hidden_s_channels
         if self.use_time:
@@ -509,7 +546,7 @@ class LGATrBody(nn.Module):
         if self.slim:
             self.net = LGATrSlim(
                 num_blocks=num_transformers,
-                in_v_channels=1,
+                in_v_channels=in_mv_channels,
                 out_v_channels=hidden_mv_channels,
                 hidden_v_channels=hidden_mv_channels,
                 in_s_channels=in_s_channels,
@@ -523,7 +560,7 @@ class LGATrBody(nn.Module):
         else:
             self.net = LGATr(
                 num_blocks=num_transformers,
-                in_mv_channels=1,
+                in_mv_channels=in_mv_channels,
                 out_mv_channels=hidden_mv_channels,
                 hidden_mv_channels=hidden_mv_channels,
                 in_s_channels=in_s_channels,
@@ -543,12 +580,18 @@ class LGATrBody(nn.Module):
             condition_embeds.append(self.cond_embed(cond))
         if self.use_time and time is not None:
             condition_embeds.append(self.time_embed(self.MPFourier(time)))
+        local_v, local_s = None, None
+        if self.use_local:
+            particle_mask = mask if mask.dim() == x.dim() else mask.unsqueeze(-1)
+            local_v, local_s = self.local_physics(x, particle_mask)
         mv, s, mask, roles = embed_jets(
             x,
             mask,
             pid=pid if self.pid else None,
             pid_dim=self.pid_dim,
             add_info=add_info if self.add_info else None,
+            local_features=local_s,
+            local_vectors=local_v,
             condition_embeds=condition_embeds,
             num_tokens=self.num_tokens,
             beam_spurion=self.beam_spurion,

@@ -121,6 +121,8 @@ def embed_jets(
     pid=None,
     pid_dim=9,
     add_info=None,
+    local_features=None,
+    local_vectors=None,
     condition_embeds=None,
     num_tokens=4,
     beam_spurion="xyplane",
@@ -138,12 +140,14 @@ def embed_jets(
     heads slice with the returned counts. Kinematics arrive as 4-momenta
     (B, N, 4) in (E, px, py, pz) — callers holding collider variables convert
     with coords.collider_to_fourmomenta first — with a boolean validity mask
-    (B, N[, 1]). pid (B, N) and add_info (B, N, num_add) are per-particle;
+    (B, N[, 1]). pid (B, N), add_info (B, N, num_add) and the local embedding
+    block's invariant local_features (B, N, L) and covariant 4-vectors
+    local_vectors (B, N, C, 4; extra input channels) are per-particle;
     condition_embeds is a list of already-embedded per-event vectors (B, E_i),
     e.g. the jet-level conditions and the diffusion time, each becoming its
     own token.
 
-    Returns mv (B, I, 1, 16), s (B, I, S), mask (B, I, 1) bool, and the
+    Returns mv (B, I, 1 + C, 16), s (B, I, S), mask (B, I, 1) bool, and the
     dict of item counts {"tokens", "conditions", "spurions", "particles"}.
     """
     if mask.dim() == fourmomenta.dim() - 1:
@@ -151,12 +155,16 @@ def embed_jets(
 
     scaled = fourmomenta / momentum_scale
     mv = scaled.unsqueeze(-2) if slim else embed_vector(scaled).unsqueeze(-2)
+    if local_vectors is not None:
+        mv = torch.cat([mv, local_vectors if slim else embed_vector(local_vectors)], dim=-2)
 
     groups = []
     if pid is not None:
         groups.append(one_hot_pid(pid, pid_dim))
     if add_info is not None:
         groups.append(add_info)
+    if local_features is not None:
+        groups.append(local_features)
     if feature_dropout is not None:
         groups = feature_dropout(groups)
 
