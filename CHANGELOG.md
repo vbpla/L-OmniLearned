@@ -185,6 +185,13 @@ flow-matching velocity loss.
   `eps - x`), the training interpolant and the final generated sample are
   wrapped to `[-pi, pi)`. Intermediate ODE states stay unwrapped — the network
   input is 2pi-periodic in dphi by construction.
+- **Full validation and continuous training passes** (`train.py`): every epoch
+  validates on the whole validation set; upstream ran as many validation
+  batches as `--iterations`, looping a small set or sampling part of a large
+  one. Training draws from a single iterator for the whole run (`cycle`), so
+  epochs shorter than a pass continue where the previous one stopped and every
+  jet is seen once per pass, reshuffled each pass; before, each epoch started a
+  fresh shuffled iterator and per-jet counts varied.
 - **Project / package renamed** to `lomnilearned`:
   - Distribution name and import package are `lomnilearned`
     (`src/lomnilearned/`); console entry point is `lomnilearned`.

@@ -39,16 +39,22 @@ def get_logs(device):
     return logs
 
 
+def cycle(dataloader):
+    # full passes back to back, so epochs shorter than a pass continue where the last one stopped
+    while True:
+        yield from dataloader
+
+
 def train_step(
     model,
-    dataloader,
+    data_iter,
     class_cost,
     gen_cost,
     optimizer,
     scheduler,
     device,
+    iterations_per_epoch,
     use_event_loss=False,
-    iterations_per_epoch=-1,
     use_amp=False,
     gscaler=None,
     ema_model=None,
@@ -59,19 +65,9 @@ def train_step(
 
     logs = get_logs(device)
 
-    if iterations_per_epoch < 0:
-        iterations_per_epoch = len(dataloader)
-
-    data_iter = iter(dataloader)
-
     for batch_idx in range(iterations_per_epoch):
-        try:
-            batch = next(data_iter)
-        except StopIteration:
-            data_iter = iter(dataloader)
-            batch = next(data_iter)
+        batch = next(data_iter)
 
-        # for batch_idx, batch in enumerate(dataloader):
         optimizer.zero_grad()  # Zero the gradients
 
         X, y = batch["X"].to(device, dtype=torch.float), batch["y"].to(device)
@@ -208,6 +204,9 @@ def train_model(
         gscaler = amp.GradScaler()
     else:
         gscaler = None
+    if iterations_per_epoch < 0:
+        iterations_per_epoch = len(train_loader)
+    train_iter = cycle(train_loader)
     for epoch in range(int(epoch_init), num_epochs):
         if isinstance(
             train_loader.sampler, torch.utils.data.distributed.DistributedSampler
@@ -217,7 +216,7 @@ def train_model(
         start = time.time()
         train_logs = train_step(
             model,
-            train_loader,
+            train_iter,
             loss_class,
             loss_gen,
             optimizer,
@@ -238,7 +237,6 @@ def train_model(
             loss_gen,
             device,
             use_event_loss=use_event_loss,
-            iterations_per_epoch=iterations_per_epoch,
         )
 
         losses["train_loss"].append(train_logs["loss"])
