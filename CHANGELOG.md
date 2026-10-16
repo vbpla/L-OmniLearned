@@ -90,8 +90,11 @@ flow-matching velocity loss.
   and `head_scale`, block MLP ratio 2, one global token, and no head stack —
   `num_transformers_head=0` makes `LGATrClassifier` a linear readout of the
   body's token invariants (classifier mode only). `attn_ratio`, `head_scale`
-  and `block_mlp_ratio` are new model options (full `lgatr` only; defaults keep
-  the existing sizes unchanged).
+  and `block_mlp_ratio` are new model options (defaults keep the existing sizes
+  unchanged). `attn_ratio` and `block_mlp_ratio` also reach the `lgatr_slim`
+  body and heads (an unset `block_mlp_ratio` keeps LGATrSlim's own default of
+  2); `head_scale` is full `lgatr` only, since lgatr's slim attention has no
+  per-head scale.
 - **`--clip-grad`** (train): gradient-norm threshold, previously fixed at 1.0.
 - **Condition and time tokens** (`embedding.py`, `network.py`): as in PET, the
   jet-level conditions (`cond_embed` MLP) and the diffusion time (`MPFourier` +

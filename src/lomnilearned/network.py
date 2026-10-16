@@ -30,7 +30,6 @@ from lomnilearned.embedding import (
 
 
 def block_configs(num_heads, attn_ratio=1, head_scale=False, block_mlp_ratio=None):
-    # attention and MLP configs shared by every L-GATr stack; None keeps lgatr's MLP default
     attention = {"num_heads": num_heads, "attn_ratio": attn_ratio, "head_scale": head_scale}
     mlp = {} if block_mlp_ratio is None else {"mlp_ratio": block_mlp_ratio}
     return attention, mlp
@@ -98,12 +97,8 @@ class LOmniLearned(nn.Module):
             raise ValueError(f"Mode '{self.mode}' not supported.")
         if network not in ["lgatr", "lgatr_slim"]:
             raise ValueError(f"Network '{network}' not supported.")
-        if network == "lgatr_slim" and (
-            attn_ratio != 1 or head_scale or block_mlp_ratio is not None
-        ):
-            raise ValueError(
-                "attn_ratio, head_scale and block_mlp_ratio are only supported for network 'lgatr'"
-            )
+        if network == "lgatr_slim" and head_scale:
+            raise ValueError("head_scale is only supported for network 'lgatr'")
         if self.mode in ["generator", "pretrain"] and num_transformers_head == 0:
             raise ValueError("The generator head needs num_transformers_head > 0.")
         blocks = {
@@ -283,6 +278,8 @@ class LGATrClassifier(nn.Module):
                 out_s_channels=hidden_s_channels,
                 hidden_s_channels=hidden_s_channels,
                 num_heads=num_heads,
+                attn_ratio=attn_ratio,
+                **mlp,
                 dropout_prob=mlp_drop if mlp_drop > 0 else None,
                 compile=torch_compile,
                 checkpoint_blocks=checkpoint_blocks,
@@ -385,6 +382,8 @@ class LGATrGenerator(nn.Module):
                 out_s_channels=output_size,
                 hidden_s_channels=hidden_s_channels,
                 num_heads=num_heads,
+                attn_ratio=attn_ratio,
+                **mlp,
                 dropout_prob=mlp_drop if mlp_drop > 0 else None,
                 compile=torch_compile,
                 checkpoint_blocks=checkpoint_blocks,
@@ -553,6 +552,8 @@ class LGATrBody(nn.Module):
                 out_s_channels=hidden_s_channels,
                 hidden_s_channels=hidden_s_channels,
                 num_heads=num_heads,
+                attn_ratio=attn_ratio,
+                **mlp,
                 dropout_prob=mlp_drop if mlp_drop > 0 else None,
                 compile=torch_compile,
                 checkpoint_blocks=checkpoint_blocks,

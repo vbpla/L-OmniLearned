@@ -214,6 +214,38 @@ def test_rejects_unknown_network():
         LOmniLearned(input_dim=4, network="pet")
 
 
+def make_slim_pretrain(**kwargs):
+    torch.manual_seed(0)
+    return LOmniLearned(
+        input_dim=4, network="lgatr_slim", mode="pretrain", num_classes=2,
+        hidden_s_channels=16, num_transformers=1, num_transformers_head=1,
+        num_tokens=2, num_heads=2, **kwargs,
+    )
+
+
+def test_slim_block_options_reach_every_stack():
+    def counts(model):
+        return [sum(p.numel() for p in part.net.parameters())
+                for part in (model.body, model.classifier, model.generator)]
+
+    base = counts(make_slim_pretrain())
+    # unset block_mlp_ratio keeps LGATrSlim's own default of 2
+    assert counts(make_slim_pretrain(block_mlp_ratio=2)) == base
+    for option in ({"attn_ratio": 2}, {"block_mlp_ratio": 4}):
+        widened = counts(make_slim_pretrain(**option))
+        assert all(w > b for w, b in zip(widened, base)), option
+
+
+def test_slim_rejects_head_scale_and_trains_with_ratios():
+    with pytest.raises(ValueError, match="head_scale"):
+        make_slim_pretrain(head_scale=True)
+    model = make_slim_pretrain(attn_ratio=2, block_mlp_ratio=4)
+    x = make_batch()
+    out = model(x, torch.randint(0, 2, (3,)))
+    (out["y_pred"].sum() + (out["z_pred"] - out["v"]).pow(2).mean()).backward()
+    assert all(p.grad is not None for p in model.parameters())
+
+
 @pytest.mark.parametrize("beamless", [None, "none"])
 def test_beamless_spurion_not_overridden_by_auto(beamless):
     body = make_body(beam_spurion=beamless)
