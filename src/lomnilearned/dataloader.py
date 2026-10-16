@@ -1,7 +1,9 @@
+import math
 import torch
 import h5py
 from argparse import ArgumentParser
-from torch.utils.data import Dataset, DataLoader
+from concurrent.futures import ThreadPoolExecutor
+from torch.utils.data import Dataset, DataLoader, IterableDataset, get_worker_info
 import requests
 import re
 import os
@@ -198,6 +200,164 @@ class HEPDataset(Dataset):
                 print(f"Error closing file: {e}")
 
 
+class StreamingHEPDataset(IterableDataset):
+    def __init__(
+        self,
+        file_paths,
+        batch,
+        rank=0,
+        size=1,
+        num_workers=0,
+        shuffle=True,
+        fetch_step=0.01,
+        min_read=100,
+        use_cond=False,
+        use_pid=False,
+        pid_idx=4,
+        use_add=False,
+        num_add=4,
+        label_shift=0,
+        clip_inputs=False,
+    ):
+        super().__init__()
+        self.file_paths = file_paths
+        self.batch = batch
+        self.rank = rank
+        self.size = size
+        self.num_workers = num_workers
+        self.shuffle = shuffle
+        self.fetch_step = fetch_step
+        self.min_read = min_read
+        self.use_pid = use_pid
+        self.pid_idx = pid_idx
+        self.use_add = use_add
+        self.num_add = num_add
+        self.label_shift = label_shift
+        self.clip_inputs = clip_inputs
+        self._file_cache = {}
+
+        lengths, has_global = [], True
+        for path in file_paths:
+            with h5py.File(path, "r") as f:
+                lengths.append(len(f["data"]))
+                has_global &= "global" in f
+        self.lengths = np.array(lengths, dtype=np.int64)
+        self.use_cond = use_cond and has_global
+
+    def _shard_range(self, worker, num_workers):
+        n_shards = self.size * num_workers
+        shard = self.rank * num_workers + worker
+        return shard / n_shards, (shard + 1) / n_shards
+
+    def _jet_range(self, load_range):
+        return [(self.lengths * x).astype(np.int64) for x in load_range]
+
+    def __len__(self):
+        n = max(self.num_workers, 1)
+        num_batches = 0
+        for w in range(n):
+            start, stop = self._jet_range(self._shard_range(w, n))
+            num_batches += -(-int((stop - start).sum()) // self.batch)
+        return num_batches
+
+    def _load_ranges(self, worker, num_workers, rng):
+        lo, hi = self._shard_range(worker, num_workers)
+        num_steps = math.ceil(1 / self.fetch_step)
+        max_steps = max(int((hi - lo) * self.lengths.max() / self.min_read), 1)
+        edges = np.linspace(lo, hi, min(num_steps, max_steps) + 1)
+        order = np.tile(np.arange(len(edges) - 1), (len(self.lengths), 1))
+        if rng is not None:
+            order = rng.permuted(order, axis=1)
+        # fetch k loads step order[f, k] of file f
+        return [(edges[steps], edges[steps + 1]) for steps in order.T]
+
+    def _get_file(self, file_idx):
+        if file_idx not in self._file_cache:
+            self._file_cache[file_idx] = h5py.File(self.file_paths[file_idx], "r")
+        return self._file_cache[file_idx]
+
+    def _load_next(self, load_range, rng):
+        table = {k: [] for k in ["data", "pid"] + (["global"] if self.use_cond else [])}
+        for file_idx, (start, stop) in enumerate(zip(*self._jet_range(load_range))):
+            if start < stop:
+                f = self._get_file(file_idx)
+                for k in table:
+                    table[k].append(f[k][start:stop])
+        table = {k: np.concatenate(v) for k, v in table.items()}
+        if rng is not None:
+            indices = rng.permutation(len(table["pid"]))
+            table = {k: v[indices] for k, v in table.items()}
+        return table
+
+    def _get_batch(self, table):
+        sample = {"cond": None, "pid": None, "add_info": None}
+
+        sample["X"] = torch.tensor(table["data"], dtype=torch.float32)
+        if self.clip_inputs:
+            # Enforce particles to be inside R=0.8 and pT > 0.5 MeV
+            mask_part = (torch.hypot(sample["X"][..., 0], sample["X"][..., 1]) < 0.8) & (
+                sample["X"][..., 2] > 0.0
+            )
+            sample["X"][..., 3] = torch.clamp(sample["X"][..., 3], min=sample["X"][..., 2])
+            sample["X"] = sample["X"] * mask_part.unsqueeze(-1).float()
+
+        sample["y"] = torch.tensor(table["pid"] - self.label_shift, dtype=torch.int64)
+        if self.use_cond:
+            sample["cond"] = torch.tensor(table["global"], dtype=torch.float32)
+
+        if self.use_pid:
+            sample["pid"] = sample["X"][..., self.pid_idx].int()
+            sample["X"] = torch.cat(
+                (sample["X"][..., : self.pid_idx], sample["X"][..., self.pid_idx + 1 :]),
+                dim=-1,
+            )
+        if self.use_add:
+            sample["add_info"] = sample["X"][..., -self.num_add :].contiguous()
+            sample["X"] = sample["X"][..., : -self.num_add]
+        sample["X"] = sample["X"].contiguous()
+
+        return sample
+
+    def __iter__(self):
+        info = get_worker_info()
+        worker, num_workers = (info.id, info.num_workers) if info is not None else (0, 1)
+        if num_workers != max(self.num_workers, 1):
+            raise ValueError(f"Built for {self.num_workers} workers, running on {num_workers}")
+        start, stop = self._jet_range(self._shard_range(worker, num_workers))
+        if (stop <= start).all():
+            return
+        rng = None
+        if self.shuffle:
+            # torch's RNG differs per worker and per DataLoader iterator, so each pass reshuffles
+            rng = np.random.default_rng(int(torch.empty((), dtype=torch.int64).random_()))
+        load_ranges = self._load_ranges(worker, num_workers, rng)
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            prefetch = executor.submit(self._load_next, load_ranges[0], rng)
+            carry = None
+            for ipos in range(len(load_ranges)):
+                table = prefetch.result()
+                if ipos + 1 < len(load_ranges):
+                    # load the next one asynchronously while this one is served
+                    prefetch = executor.submit(self._load_next, load_ranges[ipos + 1], rng)
+                if carry is not None:
+                    table = {k: np.concatenate([carry[k], v]) for k, v in table.items()}
+                n = len(table["pid"])
+                for s in range(0, n - self.batch + 1, self.batch):
+                    yield self._get_batch({k: v[s : s + self.batch] for k, v in table.items()})
+                # the remainder goes in front of the next fetch
+                carry = {k: v[n - n % self.batch :] for k, v in table.items()}
+            if len(carry["pid"]) > 0:
+                yield self._get_batch(carry)
+
+    def __del__(self):
+        for f in self._file_cache.values():
+            try:
+                f.close()
+            except Exception as e:
+                print(f"Error closing file: {e}")
+
+
 def load_data(
     dataset_name,
     path,
@@ -216,6 +376,8 @@ def load_data(
     mode="",
     shuffle=True,
     nevts=-1,
+    stream=False,
+    fetch_step=0.01,
 ):
     supported_datasets = [
         "top",
@@ -279,6 +441,8 @@ def load_data(
 
         h5_files = list(dataset_path.glob("*.h5")) + list(dataset_path.glob("*.hdf5"))
         file_list.extend(map(str, h5_files))  # Convert to string paths
+        if stream:
+            continue
 
         index_file = dataset_path / "file_index.npy"
         if index_file.is_file():
@@ -319,6 +483,32 @@ def load_data(
         "cms_qcd": 201,
         "cms_bsm": 202,
     }
+
+    if stream:
+        if nevts > 0:
+            raise ValueError("nevts is not supported with the streaming loader")
+        data = StreamingHEPDataset(
+            sorted(file_list),
+            batch,
+            rank=rank,
+            size=size,
+            num_workers=num_workers,
+            shuffle=shuffle,
+            fetch_step=fetch_step,
+            use_cond=use_cond,
+            use_pid=use_pid,
+            pid_idx=pid_idx,
+            use_add=use_add,
+            num_add=num_add,
+            label_shift=label_shift.get(dataset_name, 0),
+            clip_inputs=clip_inputs,
+        )
+        return DataLoader(
+            data,
+            batch_size=None,
+            pin_memory=torch.cuda.is_available(),
+            num_workers=num_workers,
+        )
 
     data = HEPDataset(
         file_list,

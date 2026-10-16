@@ -141,6 +141,17 @@ flow-matching velocity loss.
   `num_transformers_head`, its widths are a quarter of the body's vector and
   half its scalar channels, and it honours `--compile` and
   `--checkpoint-blocks`.
+- **`--stream`** (train, evaluate; `StreamingHEPDataset` in `dataloader.py`):
+  reads the data the way weaver's `SimpleIterDataset` does with
+  `fetch_by_files=False`, as in the L-GATr JetClass code, instead of jet by
+  jet. Each (rank, worker) shard owns a fractional range of every file; every
+  fetch loads one `--fetch-step` step (at least 100 jets) of that range from
+  every file, in a random order per file and pass, so each fetch holds every
+  file, and class, in equal shares. A fetch is shuffled in memory and served
+  as batches while the next one loads in the background. Every jet is served
+  once per pass, and batches equal `HEPDataset` + `collate_point_cloud`,
+  zero padding included. It needs no `file_index.npy` and does not support
+  `--nevts`. Off by default.
 
 ### Removed (L-GATr adaptation)
 

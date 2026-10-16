@@ -346,6 +346,8 @@ def run(
     use_local: bool = False,
     local_interaction: bool = False,
     k: int = 10,
+    stream: bool = False,
+    fetch_step: float = 0.01,
 ):
     local_rank, rank, size = ddp_setup()
 
@@ -406,6 +408,8 @@ def run(
         clip_inputs=clip_inputs,
         mode=mode,
         nevts=nevts,
+        stream=stream,
+        fetch_step=fetch_step,
     )
     if rank == 0:
         print("**** Setup ****")
@@ -427,6 +431,8 @@ def run(
         size=size,
         clip_inputs=clip_inputs,
         mode=mode,
+        stream=stream,
+        fetch_step=fetch_step,
     )
 
     param_groups = get_param_groups(

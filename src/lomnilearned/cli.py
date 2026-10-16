@@ -101,6 +101,10 @@ def train(
         False, help="Add PET's pair features (log m, log dR, log kT) to the local block"
     ),
     k: int = typer.Option(10, "--k", help="Number of neighbours in the local block"),
+    stream: bool = typer.Option(
+        False, "--stream/--no-stream", help="Read the data in shuffled blocks (weaver-style) instead of jet by jet"
+    ),
+    fetch_step: float = typer.Option(0.01, help="Fraction of every file read per fetch with --stream"),
 ):
     run_training(
         outdir,
@@ -153,6 +157,8 @@ def train(
         use_local=use_local,
         local_interaction=local_interaction,
         k=k,
+        stream=stream,
+        fetch_step=fetch_step,
     )
 
 
@@ -223,6 +229,10 @@ def evaluate(
         False, help="Add PET's pair features (log m, log dR, log kT) to the local block"
     ),
     k: int = typer.Option(10, "--k", help="Number of neighbours in the local block"),
+    stream: bool = typer.Option(
+        False, "--stream/--no-stream", help="Read the data in blocks (weaver-style) instead of jet by jet"
+    ),
+    fetch_step: float = typer.Option(0.01, help="Fraction of every file read per fetch with --stream"),
 ):
     run_evaluation(
         indir,
@@ -256,6 +266,8 @@ def evaluate(
         use_local=use_local,
         local_interaction=local_interaction,
         k=k,
+        stream=stream,
+        fetch_step=fetch_step,
     )
 
 
