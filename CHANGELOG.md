@@ -32,7 +32,7 @@ flow-matching velocity loss.
   `(E, px, py, pz)` transforms, the velocity jacobian
   (`velocity_fourmomenta_to_collider`), and `SCALAR_DIMS`.
 - **`embedding.py`**: `embed_jets` builds the L-GATr input — `embed_vector`
-  4-momenta (`/20` rescale), one-hot pid + `add_info` as invariant scalar
+  4-momenta (`--momentum-scale` rescale), one-hot pid + `add_info` as invariant scalar
   channels, `cond` and an 8-dim Fourier time embedding broadcast to all items,
   beam/time spurions (`spurion_scale`), zero-multivector CLS tokens with
   one-hot scalar ids — plus `ScalarGroupDropout` (event-level modality dropout
@@ -152,6 +152,12 @@ flow-matching velocity loss.
   once per pass, and batches equal `HEPDataset` + `collate_point_cloud`,
   zero padding included. It needs no `file_index.npy` and does not support
   `--nevts`. Off by default.
+- **`--rest-frame`** (train, evaluate; `embed_jets`): boosts the particles,
+  the local block's 4-vectors and the spurions together into each jet's rest
+  frame, in float64, as tagging-guide's `canonicalize: rest`; the generator
+  head boosts its velocity back to the lab frame. The boost is a Lorentz
+  transformation of every input, so it only changes numerical precision; it
+  needs vector spurions (not `xyplane`). Off by default.
 
 ### Removed (L-GATr adaptation)
 
@@ -206,6 +212,16 @@ flow-matching velocity loss.
   epochs shorter than a pass continue where the previous one stopped and every
   jet is seen once per pass, reshuffled each pass; before, each epoch started a
   fresh shuffled iterator and per-jet counts varied.
+- **tagging-guide L-GATr-slim conventions**: 4-momenta enter in GeV
+  (`--momentum-scale` default 1, was 20; models trained before need
+  `--momentum-scale 20`), biases, norm gains and other 1D parameters are
+  excluded from weight decay, and float32 matmuls run at `"highest"`
+  precision (no TF32).
+- **Lightlike beam spurions by default for both networks**: `--beam-spurion`
+  defaults to `lightlike` for `lgatr` too (it was `auto`, which meant `xyplane`
+  for `lgatr`); `auto` is gone and unknown values raise. `xyplane` stays
+  available, and the `lgatr` models trained before need `--beam-spurion
+  xyplane`.
 - **Project / package renamed** to `lomnilearned`:
   - Distribution name and import package are `lomnilearned`
     (`src/lomnilearned/`); console entry point is `lomnilearned`.

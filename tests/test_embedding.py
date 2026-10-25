@@ -1,5 +1,6 @@
 import pytest
 import torch
+from lgatr import extract_vector
 
 from lomnilearned.coords import collider_to_fourmomenta
 from lomnilearned.embedding import (
@@ -8,8 +9,11 @@ from lomnilearned.embedding import (
     add_condition_tokens,
     add_global_tokens,
     add_spurions,
+    apply_boost,
     embed_jets,
+    jet_restframe_boost,
     one_hot_pid,
+    restframe_boost,
 )
 
 
@@ -103,7 +107,7 @@ def test_condition_tokens_own_their_channel_blocks():
 
 def test_spurions_are_unscaled_references():
     x = make_batch()
-    mv, s, _, roles = embed_jets(x, x[..., 0:1] != 0, spurion_scale=2.0)
+    mv, s, _, roles = embed_jets(x, x[..., 0:1] != 0, beam_spurion="xyplane", spurion_scale=2.0)
     spurions = mv[:, roles["tokens"] : roles["tokens"] + roles["spurions"]]
     # xyplane bivector (component 8) and time vector (component 1), times scale
     assert torch.all(spurions[:, 0, 0, 8] == 2.0)
@@ -191,9 +195,45 @@ def test_scalar_group_dropout_is_per_event_and_per_group():
 
 def test_momentum_scale_parameter():
     x = make_batch()
-    mv, _, _, roles = embed_jets(x, x[..., 0:1] != 0, num_tokens=1, momentum_scale=1.0)
+    mv, _, _, roles = embed_jets(x, x[..., 0:1] != 0, num_tokens=1, momentum_scale=20.0)
     start = roles["tokens"] + roles["spurions"]
-    torch.testing.assert_close(mv[:, start:, 0, 1:5], x)
+    torch.testing.assert_close(mv[:, start:, 0, 1:5], x / 20.0)
+
+
+def test_restframe_boost_matches_lorentz_algebra():
+    p = torch.tensor([[50.0, 10.0, -20.0, 30.0], [7.0, 0.0, 0.0, 6.0]], dtype=torch.float64)
+    boost = restframe_boost(p)
+    eta = torch.diag(torch.tensor([1.0, -1.0, -1.0, -1.0], dtype=torch.float64))
+    # Lorentz transformation that takes p to (m, 0, 0, 0)
+    torch.testing.assert_close(boost.transpose(-1, -2) @ eta @ boost, eta.expand(2, 4, 4))
+    rest = torch.zeros_like(p)
+    rest[:, 0] = (p[:, 0] ** 2 - (p[:, 1:] ** 2).sum(-1)).sqrt()
+    torch.testing.assert_close(apply_boost(boost, p.unsqueeze(1)).squeeze(1), rest)
+    q = torch.rand(2, 5, 4, dtype=torch.float64)
+    torch.testing.assert_close(apply_boost(boost, apply_boost(boost, q), inverse=True), q)
+
+
+@pytest.mark.parametrize("slim,mv_dim", [(False, 16), (True, 4)])
+def test_rest_frame_boosts_particles_and_spurions_together(slim, mv_dim):
+    x = make_batch()
+    mask = x[..., 0:1] != 0
+    kwargs = dict(num_tokens=1, beam_spurion="lightlike", slim=slim)
+    mv_lab, _, _, roles = embed_jets(x, mask, **kwargs)
+    mv_rest, _, mask_out, _ = embed_jets(x, mask, rest_frame=True, **kwargs)
+    to_vec = (lambda v: v) if slim else extract_vector
+    lab, rest = to_vec(mv_lab[:, :, 0]), to_vec(mv_rest[:, :, 0])
+    assert mv_rest.shape == mv_lab.shape and mv_rest.shape[-1] == mv_dim
+    torch.testing.assert_close(rest, apply_boost(jet_restframe_boost(x, mask), lab))
+    start = roles["tokens"] + roles["spurions"]
+    jet = rest[:, start:].sum(1)
+    torch.testing.assert_close(jet[:, 1:], torch.zeros_like(jet[:, 1:]), atol=1e-4, rtol=0)
+    assert torch.all(rest[:, start:][~mask_out[:, start:, 0]] == 0)
+
+
+def test_rest_frame_rejects_bivector_spurions():
+    x = make_batch()
+    with pytest.raises(ValueError, match="vector spurions"):
+        embed_jets(x, x[..., 0:1] != 0, beam_spurion="xyplane", rest_frame=True)
 
 
 def test_slim_embedding_uses_four_vectors():

@@ -55,14 +55,17 @@ def train(
     network: str = typer.Option("lgatr", help="Network variant: lgatr or lgatr_slim"),
     time_embed_dim: int = typer.Option(64, help="Fourier time-embedding width (generator/pretrain)"),
     beam_spurion: str = typer.Option(
-        "auto",
-        help="Beam spurion type: xyplane, lightlike, spacelike, timelike, or none; "
-        "auto resolves to xyplane (lgatr) or lightlike (lgatr_slim)",
+        "lightlike",
+        help="Beam spurion type: lightlike, spacelike, timelike, none, or xyplane "
+        "(lgatr only; the bivector the earlier lgatr runs were trained with)",
     ),
     add_time_spurion: bool = typer.Option(True, help="Include the time-direction spurion"),
     beam_mirror: bool = typer.Option(True, help="Include the mirrored (-z) beam spurion"),
     spurion_scale: float = typer.Option(1.0, help="Scale of the symmetry-breaking spurions"),
-    momentum_scale: float = typer.Option(20.0, help="Fourmomentum rescale before embedding"),
+    momentum_scale: float = typer.Option(1.0, help="Fourmomentum rescale before embedding"),
+    rest_frame: bool = typer.Option(
+        False, help="Boost particles and spurions into each jet rest frame (float64)"
+    ),
     # Training options
     batch: int = typer.Option(64, help="Batch size"),
     iterations: int = typer.Option(-1, help="Number of iterations per pass"),
@@ -155,6 +158,7 @@ def train(
         checkpoint_blocks,
         clip_grad=clip_grad,
         use_local=use_local,
+        rest_frame=rest_frame,
         local_interaction=local_interaction,
         k=k,
         stream=stream,
@@ -202,14 +206,17 @@ def evaluate(
     network: str = typer.Option("lgatr", help="Network variant: lgatr or lgatr_slim"),
     time_embed_dim: int = typer.Option(64, help="Fourier time-embedding width (generator/pretrain)"),
     beam_spurion: str = typer.Option(
-        "auto",
-        help="Beam spurion type: xyplane, lightlike, spacelike, timelike, or none; "
-        "auto resolves to xyplane (lgatr) or lightlike (lgatr_slim)",
+        "lightlike",
+        help="Beam spurion type: lightlike, spacelike, timelike, none, or xyplane "
+        "(lgatr only; the bivector the earlier lgatr runs were trained with)",
     ),
     add_time_spurion: bool = typer.Option(True, help="Include the time-direction spurion"),
     beam_mirror: bool = typer.Option(True, help="Include the mirrored (-z) beam spurion"),
     spurion_scale: float = typer.Option(1.0, help="Scale of the symmetry-breaking spurions"),
-    momentum_scale: float = typer.Option(20.0, help="Fourmomentum rescale before embedding"),
+    momentum_scale: float = typer.Option(1.0, help="Fourmomentum rescale before embedding"),
+    rest_frame: bool = typer.Option(
+        False, help="Boost particles and spurions into each jet rest frame (float64)"
+    ),
     # Training options
     batch: int = typer.Option(128, help="Batch size"),
     clip_inputs: bool = typer.Option(
@@ -264,6 +271,7 @@ def evaluate(
         torch_compile,
         checkpoint_blocks,
         use_local=use_local,
+        rest_frame=rest_frame,
         local_interaction=local_interaction,
         k=k,
         stream=stream,

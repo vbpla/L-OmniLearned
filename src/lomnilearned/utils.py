@@ -374,7 +374,8 @@ def shadow_copy(model):
 
 
 def get_param_groups(model, wd, lr, lr_factor=1.0, fine_tune=False):
-    base, new_layer = [], []
+    # (new_layer, decay) -> params; biases, norm gains and other 1D params are not decayed
+    groups = {key: [] for key in [(False, True), (False, False), (True, True), (True, False)]}
 
     for name, param in model.named_parameters():
         if not param.requires_grad:
@@ -386,18 +387,19 @@ def get_param_groups(model, wd, lr, lr_factor=1.0, fine_tune=False):
                 "body.net.linear_in",
             )
         )
-        (new_layer if is_new_layer else base).append(param)
-
-    param_groups = [{"params": base, "weight_decay": wd, "lr": lr}]
+        groups[(is_new_layer, param.squeeze().ndim > 1)].append(param)
 
     # Adjust learning rate for new layer if fine-tuning
     new_layer_lr = lr * lr_factor if fine_tune else lr
-    if new_layer:
-        param_groups.append(
-            {"params": new_layer, "weight_decay": wd, "lr": new_layer_lr}
-        )
-
-    return param_groups
+    return [
+        {
+            "params": params,
+            "weight_decay": wd if decay else 0.0,
+            "lr": new_layer_lr if is_new_layer else lr,
+        }
+        for (is_new_layer, decay), params in groups.items()
+        if params
+    ]
 
 
 def get_checkpoint_name(tag):

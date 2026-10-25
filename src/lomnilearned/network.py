@@ -25,7 +25,9 @@ from lomnilearned.diffusion import MPFourier, perturb
 from lomnilearned.embedding import (
     MOMENTUM_SCALE,
     ScalarGroupDropout,
+    apply_boost,
     embed_jets,
+    jet_restframe_boost,
 )
 
 
@@ -74,11 +76,12 @@ class LOmniLearned(nn.Module):
         mlp_drop=0.0,
         feature_drop=0.0,
         time_embed_dim=8,
-        beam_spurion="auto",
+        beam_spurion="lightlike",
         add_time_spurion=True,
         beam_mirror=True,
         spurion_scale=1.0,
         momentum_scale=MOMENTUM_SCALE,
+        rest_frame=False,
         torch_compile=False,
         checkpoint_blocks=False,
         dataset="top",
@@ -130,6 +133,7 @@ class LOmniLearned(nn.Module):
             beam_mirror=beam_mirror,
             spurion_scale=spurion_scale,
             momentum_scale=momentum_scale,
+            rest_frame=rest_frame,
             torch_compile=torch_compile,
             checkpoint_blocks=checkpoint_blocks,
             use_local=use_local,
@@ -175,6 +179,7 @@ class LOmniLearned(nn.Module):
                 mlp_drop=mlp_drop,
                 num_classes=num_classes,
                 skip_pid=(num_classes == 1),
+                rest_frame=rest_frame,
                 torch_compile=torch_compile,
                 checkpoint_blocks=checkpoint_blocks,
                 **blocks,
@@ -359,12 +364,14 @@ class LGATrGenerator(nn.Module):
         mlp_drop=0.1,
         num_classes=2,
         skip_pid=False,
+        rest_frame=False,
         torch_compile=False,
         checkpoint_blocks=False,
     ):
         super().__init__()
         self.num_classes = num_classes
         self.skip_pid = skip_pid
+        self.rest_frame = rest_frame
         self.slim = network == "lgatr_slim"
         attention, mlp = block_configs(num_heads, attn_ratio, head_scale, block_mlp_ratio)
 
@@ -417,6 +424,10 @@ class LGATrGenerator(nn.Module):
             v_fourmomenta = mv_out[:, start:].squeeze(-2)
         else:
             v_fourmomenta = extract_vector(mv_out[:, start:]).squeeze(-2)
+        if self.rest_frame:
+            # back from the body's jet rest frame to the lab frame
+            boost = jet_restframe_boost(fourmomenta, particle_mask)
+            v_fourmomenta = apply_boost(boost, v_fourmomenta, inverse=True)
 
         v = velocity_fourmomenta_to_collider(
             v_fourmomenta, fourmomenta, particle_mask
@@ -445,11 +456,12 @@ class LGATrBody(nn.Module):
         add_dim=4,
         use_time=False,
         time_embed_dim=8,
-        beam_spurion="auto",
+        beam_spurion="lightlike",
         add_time_spurion=True,
         beam_mirror=True,
         spurion_scale=1.0,
         momentum_scale=MOMENTUM_SCALE,
+        rest_frame=False,
         attn_ratio=1,
         head_scale=False,
         block_mlp_ratio=None,
@@ -470,13 +482,14 @@ class LGATrBody(nn.Module):
         self.add_info = add_info
         self.num_tokens = num_tokens
         self.slim = network == "lgatr_slim"
-        if beam_spurion == "auto":
-            beam_spurion = "lightlike" if self.slim else "xyplane"
+        if beam_spurion not in ["lightlike", "spacelike", "timelike", "xyplane", "none", None]:
+            raise ValueError(f"Beam spurion '{beam_spurion}' not supported.")
         self.beam_spurion = None if beam_spurion == "none" else beam_spurion
         self.add_time_spurion = add_time_spurion
         self.beam_mirror = beam_mirror
         self.spurion_scale = spurion_scale
         self.momentum_scale = momentum_scale
+        self.rest_frame = rest_frame
         self.num_add = get_num_spurions(
             beam_spurion=self.beam_spurion,
             add_time_spurion=add_time_spurion,
@@ -602,6 +615,7 @@ class LGATrBody(nn.Module):
             momentum_scale=self.momentum_scale,
             slim=self.slim,
             feature_dropout=self.feature_dropout,
+            rest_frame=self.rest_frame,
         )
         mv_out, s_out = self.net(mv, scalars=s, **attn_mask_kwargs(mask))
         return mv_out * mask.unsqueeze(-1), s_out * mask, mask, roles

@@ -24,6 +24,14 @@ def to_p4(x):
     return collider_to_fourmomenta(x, x[..., 2:3] != 0)
 
 
+@pytest.fixture
+def float64():
+    # symmetry checks in float64, free of float32 rounding of GeV-scale inputs
+    torch.set_default_dtype(torch.float64)
+    yield
+    torch.set_default_dtype(torch.float32)
+
+
 def make_body(**kwargs):
     torch.manual_seed(0)
     return LGATrBody(
@@ -53,7 +61,7 @@ def test_body_output_is_dense_and_ordered():
 
 
 @pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
-def test_body_invariant_under_beam_axis_rotations(network):
+def test_body_invariant_under_beam_axis_rotations(network, float64):
     body = make_body(network=network)
     x = make_batch()
     valid = x[..., 2] != 0
@@ -71,7 +79,7 @@ def test_body_invariant_under_beam_axis_rotations(network):
     s = body(to_p4(x), x[..., 2:3] != 0)[1]
     torch.manual_seed(1)
     s_rot = body(to_p4(x_rot), x[..., 2:3] != 0)[1]
-    torch.testing.assert_close(s, s_rot, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(s, s_rot)
 
 
 @pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
@@ -147,6 +155,37 @@ def test_pretrain_mode_runs_both_heads(network):
     assert outputs["z_pred"].shape == x.shape
     assert torch.isfinite(outputs["y_pred"]).all()
     assert torch.isfinite(outputs["z_pred"]).all()
+
+
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_rest_frame_boost_leaves_both_heads_unchanged(network, float64):
+    # the boost is a Lorentz transformation of every input vector, so the
+    # equivariant model gives the same logits and lab-frame velocities
+    outputs = []
+    for rest_frame in [False, True]:
+        torch.manual_seed(0)
+        model = LOmniLearned(
+            input_dim=4,
+            network=network,
+            mode="pretrain",
+            conditional=True,
+            cond_dim=3,
+            num_classes=4,
+            hidden_s_channels=16,
+            num_transformers=1,
+            num_transformers_head=1,
+            num_tokens=2,
+            num_heads=2,
+            beam_spurion="lightlike",
+            rest_frame=rest_frame,
+        ).eval()
+        x = make_batch()
+        torch.manual_seed(1)
+        y = torch.randint(0, 4, (x.shape[0],))
+        cond = torch.rand(x.shape[0], 3)
+        outputs.append(model(x, y, cond=cond))
+    for key in ["y_pred", "z_pred"]:
+        torch.testing.assert_close(outputs[0][key], outputs[1][key])
 
 
 @pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])

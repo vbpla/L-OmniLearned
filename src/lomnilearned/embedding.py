@@ -4,9 +4,9 @@ import torch.nn.functional as F
 
 from lgatr import embed_vector, extract_vector, get_spurions
 
-# fourmomenta are O(20 GeV); rescale so multivector inputs are O(1)
-# (the L-GATr paper's convention); spurions are added after the rescale
-MOMENTUM_SCALE = 20.0
+# fourmomenta in GeV, as in the tagging-guide L-GATr-slim tagger (units=1);
+# spurions are added after the rescale
+MOMENTUM_SCALE = 1.0
 
 
 class ScalarGroupDropout(nn.Module):
@@ -26,6 +26,65 @@ class ScalarGroupDropout(nn.Module):
         return out
 
 
+def restframe_boost(fourmomenta):
+    """Construct a Lorentz transformation that boosts four-momenta into their rest frame.
+
+    Copied from lloca.utils.polar_decomposition.restframe_boost (without its
+    debugging checks), which tagging-guide uses for canonicalize="rest".
+
+    Parameters
+    ----------
+    fourmomenta : torch.Tensor
+        Tensor of shape (..., 4) representing the four-momenta.
+
+    Returns
+    -------
+    trafo : torch.Tensor
+        Tensor of shape (..., 4, 4) representing the Lorentz transformation
+        that boosts the four-momenta into their rest frame.
+    """
+    # compute relevant quantities
+    t0 = fourmomenta.narrow(-1, 0, 1)
+    beta = fourmomenta[..., 1:] / t0.clamp_min(1e-10)
+    beta2 = beta.square().sum(dim=-1, keepdim=True)
+    one_minus_beta2 = torch.clamp_min(1 - beta2, min=1e-10)
+    gamma = torch.rsqrt(one_minus_beta2)
+    boost = -gamma * beta
+
+    # prepare rotation part
+    eye3 = torch.eye(3, device=fourmomenta.device, dtype=fourmomenta.dtype)
+    eye3 = eye3.reshape(*(1,) * len(fourmomenta.shape[:-1]), 3, 3).expand(
+        *fourmomenta.shape[:-1], 3, 3
+    )
+    scale = (gamma - 1) / torch.clamp_min(beta2, min=1e-10)
+    outer = beta.unsqueeze(-1) * beta.unsqueeze(-2)
+    rot = eye3 + scale.unsqueeze(-1) * outer
+
+    # collect trafo
+    row0 = torch.cat((gamma, boost), dim=-1)
+    lower = torch.cat((boost.unsqueeze(-1), rot), dim=-1)
+    trafo = torch.cat((row0.unsqueeze(-2), lower), dim=-2)
+    return trafo
+
+
+def jet_restframe_boost(fourmomenta, mask):
+    # float64 boost (B, 4, 4) into the rest frame of each jet's summed momentum
+    if mask.dim() == fourmomenta.dim() - 1:
+        mask = mask.unsqueeze(-1)
+    return restframe_boost((fourmomenta.double() * mask).sum(dim=1))
+
+
+def apply_boost(boost, vectors, inverse=False):
+    # boost (B, 4, 4) acting on vectors (B, ..., 4) in float64, with tagging-guide's
+    # einsum; the inverse of a pure boost flips the sign of its time-space entries
+    if inverse:
+        eta = torch.tensor([1.0, -1.0, -1.0, -1.0], device=boost.device, dtype=boost.dtype)
+        boost = boost * eta.unsqueeze(-1) * eta
+    boost = boost.view(boost.shape[0], *(1,) * (vectors.dim() - 2), 4, 4)
+    out = torch.einsum("...jk,...k->...j", boost, vectors.double())
+    return out.to(vectors.dtype)
+
+
 def one_hot_pid(pid, pid_dim):
     # index 0 is the padding pid and maps to the zero vector (padding_idx analogue)
     onehot = F.one_hot(pid.long(), pid_dim).to(torch.get_default_dtype())
@@ -36,14 +95,16 @@ def add_spurions(
     mv,
     s,
     mask,
-    beam_spurion="xyplane",
+    beam_spurion="lightlike",
     add_time_spurion=True,
     beam_mirror=True,
     spurion_scale=1.0,
     slim=False,
+    boost=None,
 ):
     # prepend the symmetry-breaking reference multivectors as extra items,
-    # with zero scalar channels and always-valid mask
+    # with zero scalar channels and always-valid mask; a per-jet boost
+    # (B, 4, 4) moves them into the same frame as the particles
     if slim and beam_spurion == "xyplane":
         raise ValueError(
             "beam_spurion 'xyplane' is a bivector and cannot be represented "
@@ -60,12 +121,20 @@ def add_spurions(
         )
         * spurion_scale
     )
-    if slim:
-        spurions = extract_vector(spurions)
     num_spurions = spurions.shape[0]
-    spurions = spurions.view(1, num_spurions, 1, mv_dim).expand(
-        batch, num_spurions, channels, mv_dim
-    )
+    if boost is not None:
+        vectors = extract_vector(spurions)
+        if not slim and not torch.equal(embed_vector(vectors), spurions):
+            raise ValueError(
+                "the rest-frame boost needs vector spurions; use lightlike, "
+                "spacelike, timelike, or none instead of xyplane"
+            )
+        spurions = apply_boost(boost, vectors.expand(batch, -1, -1))
+        spurions = spurions if slim else embed_vector(spurions)
+    else:
+        spurions = extract_vector(spurions) if slim else spurions
+        spurions = spurions.expand(batch, -1, -1)
+    spurions = spurions.unsqueeze(2).expand(batch, num_spurions, channels, mv_dim)
     mv = torch.cat([spurions, mv], dim=1)
     s = torch.cat([s.new_zeros(batch, num_spurions, s.shape[-1]), s], dim=1)
     mask = torch.cat(
@@ -125,13 +194,14 @@ def embed_jets(
     local_vectors=None,
     condition_embeds=None,
     num_tokens=4,
-    beam_spurion="xyplane",
+    beam_spurion="lightlike",
     add_time_spurion=True,
     beam_mirror=True,
     spurion_scale=1.0,
     momentum_scale=MOMENTUM_SCALE,
     slim=False,
     feature_dropout=None,
+    rest_frame=False,
 ):
     """
     Build the L-GATr input streams from a batch of jets.
@@ -145,13 +215,23 @@ def embed_jets(
     local_vectors (B, N, C, 4; extra input channels) are per-particle;
     condition_embeds is a list of already-embedded per-event vectors (B, E_i),
     e.g. the jet-level conditions and the diffusion time, each becoming its
-    own token.
+    own token. rest_frame boosts the particles, local_vectors and spurions
+    together into each jet's rest frame (in float64), as tagging-guide's
+    canonicalize="rest"; with an equivariant network this only changes
+    numerical precision.
 
     Returns mv (B, I, 1 + C, 16), s (B, I, S), mask (B, I, 1) bool, and the
     dict of item counts {"tokens", "conditions", "spurions", "particles"}.
     """
     if mask.dim() == fourmomenta.dim() - 1:
         mask = mask.unsqueeze(-1)
+
+    boost = None
+    if rest_frame:
+        boost = jet_restframe_boost(fourmomenta, mask)
+        fourmomenta = apply_boost(boost, fourmomenta) * mask
+        if local_vectors is not None:
+            local_vectors = apply_boost(boost, local_vectors)
 
     scaled = fourmomenta / momentum_scale
     mv = scaled.unsqueeze(-2) if slim else embed_vector(scaled).unsqueeze(-2)
@@ -184,6 +264,7 @@ def embed_jets(
         beam_mirror=beam_mirror,
         spurion_scale=spurion_scale,
         slim=slim,
+        boost=boost,
     )
     mv, s, mask, num_conditions = add_condition_tokens(mv, s, mask, condition_embeds or [])
     mv, s, mask, num_tokens = add_global_tokens(mv, s, mask, num_tokens)

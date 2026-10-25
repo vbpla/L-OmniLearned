@@ -145,7 +145,7 @@ class LocalEmbeddingBlock(nn.Module):
         num_blocks=2,
         K=10,
         local_int=False,
-        momentum_scale=20.0,
+        momentum_scale=1.0,
         dropout_prob=None,
         feature_drop=0.0,
         torch_compile=False,

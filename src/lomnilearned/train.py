@@ -25,7 +25,7 @@ import time
 import os
 import torch.amp as amp
 
-torch.set_float32_matmul_precision("high")
+torch.set_float32_matmul_precision("highest")
 torch._dynamo.config.verbose = False
 
 
@@ -351,11 +351,11 @@ def run(
     num_workers: int = 16,
     clip_inputs: bool = False,
     time_embed_dim: int = 8,
-    beam_spurion: str = "auto",
+    beam_spurion: str = "lightlike",
     add_time_spurion: bool = True,
     beam_mirror: bool = True,
     spurion_scale: float = 1.0,
-    momentum_scale: float = 20.0,
+    momentum_scale: float = 1.0,
     network: str = "lgatr",
     torch_compile: bool = False,
     checkpoint_blocks: bool = False,
@@ -365,6 +365,7 @@ def run(
     k: int = 10,
     stream: bool = False,
     fetch_step: float = 0.01,
+    rest_frame: bool = False,
 ):
     local_rank, rank, size = ddp_setup()
 
@@ -389,6 +390,7 @@ def run(
         beam_mirror=beam_mirror,
         spurion_scale=spurion_scale,
         momentum_scale=momentum_scale,
+        rest_frame=rest_frame,
         torch_compile=torch_compile,
         checkpoint_blocks=checkpoint_blocks,
         dataset=dataset,
