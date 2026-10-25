@@ -32,6 +32,26 @@ def get_model_parameters(model_size):
         model_dict["hidden_s_channels"] = 64
         model_dict["mlp_ratio"] = 2
 
+    elif model_size == "medium_slim":
+        model_dict["num_transformers"] = 12
+        model_dict["num_transformers_head"] = 0
+        model_dict["num_tokens"] = 1
+        model_dict["num_heads"] = 8
+        model_dict["hidden_mv_channels"] = 32
+        model_dict["hidden_s_channels"] = 96
+        model_dict["mlp_ratio"] = 2
+        model_dict["block_mlp_ratio"] = 2
+
+    elif model_size == "medium_slim2":
+        model_dict["num_transformers"] = 12
+        model_dict["num_transformers_head"] = 2
+        model_dict["num_tokens"] = 1
+        model_dict["num_heads"] = 8
+        model_dict["hidden_mv_channels"] = 32
+        model_dict["hidden_s_channels"] = 96
+        model_dict["mlp_ratio"] = 2
+        model_dict["block_mlp_ratio"] = 2
+
     elif model_size == "large":
         model_dict["num_transformers"] = 20
         model_dict["num_transformers_head"] = 4
@@ -46,6 +66,32 @@ def get_model_parameters(model_size):
         # one 12-block stack, a single global token and a linear readout
         model_dict["num_transformers"] = 12
         model_dict["num_transformers_head"] = 0
+        model_dict["num_tokens"] = 1
+        model_dict["num_heads"] = 8
+        model_dict["hidden_mv_channels"] = 16
+        model_dict["hidden_s_channels"] = 32
+        model_dict["mlp_ratio"] = 2
+        model_dict["attn_ratio"] = 2
+        model_dict["head_scale"] = True
+        model_dict["block_mlp_ratio"] = 2
+
+    elif model_size == "reference2":
+        # "reference" blocks with the "small" layout: 8 + 2 head blocks, 4 tokens
+        model_dict["num_transformers"] = 8
+        model_dict["num_transformers_head"] = 2
+        model_dict["num_tokens"] = 4
+        model_dict["num_heads"] = 8
+        model_dict["hidden_mv_channels"] = 16
+        model_dict["hidden_s_channels"] = 32
+        model_dict["mlp_ratio"] = 2
+        model_dict["attn_ratio"] = 2
+        model_dict["head_scale"] = True
+        model_dict["block_mlp_ratio"] = 2
+
+    elif model_size == "reference3":
+        # "reference" with 2 head blocks
+        model_dict["num_transformers"] = 12
+        model_dict["num_transformers_head"] = 2
         model_dict["num_tokens"] = 1
         model_dict["num_heads"] = 8
         model_dict["hidden_mv_channels"] = 16
