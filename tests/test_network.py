@@ -282,7 +282,7 @@ def test_slim_rejects_head_scale_and_trains_with_ratios():
     x = make_batch()
     out = model(x, torch.randint(0, 2, (3,)))
     (out["y_pred"].sum() + (out["z_pred"] - out["v"]).pow(2).mean()).backward()
-    assert all(p.grad is not None for p in model.parameters())
+    assert all(p.grad is not None for p in model.parameters() if p.requires_grad)
 
 
 @pytest.mark.parametrize("beamless", [None, "none"])

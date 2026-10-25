@@ -222,6 +222,14 @@ flow-matching velocity loss.
   for `lgatr`); `auto` is gone and unknown values raise. `xyplane` stays
   available, and the `lgatr` models trained before need `--beam-spurion
   xyplane`.
+- **Single-stream classifier readout, as tagging-guide's taggers**: `lgatr_slim`
+  logits come from the token scalars alone (no vector-norm invariants), `lgatr`
+  logits from the grade-0 parts of the token multivectors alone (no scalar
+  outputs). The `lgatr_slim` head outputs no vectors and the `lgatr` head no
+  scalars, but `hidden_s_channels` multivectors (was 1, kept only so DDP saw its
+  parameters used); a headless classifier's body drops the unread stream too.
+  lgatr freezes the slim last-block weights that then get no gradient.
+  Classifier checkpoints trained before no longer load.
 - **Project / package renamed** to `lomnilearned`:
   - Distribution name and import package are `lomnilearned`
     (`src/lomnilearned/`); console entry point is `lomnilearned`.

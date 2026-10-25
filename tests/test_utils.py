@@ -156,7 +156,7 @@ def test_weight_decay_skips_1d_params(network):
     model = make_pretrain_model(network)
     groups = get_param_groups(model, wd=0.1, lr=1e-4, lr_factor=10, fine_tune=True)
     decay = {id(p): g["weight_decay"] for g in groups for p in g["params"]}
-    params = list(model.parameters())
+    params = [p for p in model.parameters() if p.requires_grad]
     assert len(decay) == len(params)
     for p in params:
         assert decay[id(p)] == (0.1 if p.squeeze().ndim > 1 else 0.0)

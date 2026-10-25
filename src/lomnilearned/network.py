@@ -140,6 +140,7 @@ class LOmniLearned(nn.Module):
             local_int=local_int,
             K=K,
             num_transf_local=num_transformers_head,
+            readout_only=self.mode == "classifier" and num_transformers_head == 0,
             **blocks,
         )
 
@@ -234,10 +235,12 @@ class LGATrClassifier(nn.Module):
     ConditionalLGATr classifier head: the global tokens are the main/query
     stream (self-attention unmasked, all tokens are real); the remaining items
     are the read-only condition (padding-masked cross-attention). Logits come
-    from the flattened token scalar outputs through the invariant fc/out layers.
+    from the flattened token invariants through the invariant fc/out layers.
 
     With num_transformers=0 there is no head stack: the logits are a linear map
-    of the body's token invariants, as in the L-GATr paper's tagger.
+    of the body's token invariants, as in the L-GATr paper's tagger. As in
+    tagging-guide, lgatr_slim reads out only the token scalars and lgatr only
+    the grade-0 parts of the token multivectors.
     """
 
     def __init__(
@@ -266,7 +269,8 @@ class LGATrClassifier(nn.Module):
 
         if num_transformers == 0:
             self.net = None
-            readout_channels = (hidden_s_channels + hidden_mv_channels) * self.num_tokens
+            readout = hidden_s_channels if self.slim else hidden_mv_channels
+            readout_channels = readout * self.num_tokens
             self.fc = nn.Identity()
             self.out = nn.Linear(readout_channels, num_classes)
             return
@@ -276,7 +280,7 @@ class LGATrClassifier(nn.Module):
                 num_blocks=num_transformers,
                 in_v_channels=hidden_mv_channels,
                 v_channels_cond=hidden_mv_channels,
-                out_v_channels=1,
+                out_v_channels=0,
                 hidden_v_channels=hidden_mv_channels,
                 in_s_channels=hidden_s_channels,
                 s_channels_cond=hidden_s_channels,
@@ -294,11 +298,11 @@ class LGATrClassifier(nn.Module):
                 num_blocks=num_transformers,
                 in_mv_channels=hidden_mv_channels,
                 mv_channels_cond=hidden_mv_channels,
-                out_mv_channels=1,
+                out_mv_channels=hidden_s_channels,
                 hidden_mv_channels=hidden_mv_channels,
                 in_s_channels=hidden_s_channels,
                 s_channels_cond=hidden_s_channels,
-                out_s_channels=hidden_s_channels,
+                out_s_channels=0,
                 hidden_s_channels=hidden_s_channels,
                 attention=attention,
                 crossattention=attention,
@@ -308,9 +312,8 @@ class LGATrClassifier(nn.Module):
                 checkpoint_blocks=checkpoint_blocks,
             )
 
-        # Readout width: scalar stream + the mv grade-0 scalar, per token. The
-        # mv output must feed the loss, or DDP flags its params as unused
-        readout_channels = (hidden_s_channels + 1) * self.num_tokens
+        # hidden_s_channels invariants per token: slim scalars or lgatr mv grade-0 parts
+        readout_channels = hidden_s_channels * self.num_tokens
         self.fc = MLP(
             readout_channels,
             int(mlp_ratio * readout_channels),
@@ -324,7 +327,8 @@ class LGATrClassifier(nn.Module):
     def forward(self, mv, s, mask, roles):
         num_tokens = roles["tokens"]
         if self.net is None:
-            out_mv, out_s = mv[:, :num_tokens], s[:, :num_tokens]
+            out_mv = mv[:, :num_tokens]
+            out_s = None if s is None else s[:, :num_tokens]
         else:
             out_mv, out_s = self.net(
                 mv[:, :num_tokens],
@@ -333,12 +337,8 @@ class LGATrClassifier(nn.Module):
                 scalars_cond=s[:, num_tokens:],
                 crossattn_kwargs=attn_mask_kwargs(mask[:, num_tokens:]),
             )
-        if self.slim:
-            invariant = out_mv[..., 0] ** 2 - (out_mv[..., 1:] ** 2).sum(-1)
-        else:
-            invariant = extract_scalar(out_mv).squeeze(-1)
-        out_s = torch.cat([out_s, invariant], dim=-1)
-        x = self.fc(out_s.reshape(out_s.shape[0], -1))
+        features = out_s if self.slim else extract_scalar(out_mv).squeeze(-1)
+        x = self.fc(features.reshape(features.shape[0], -1))
         return self.out(x)
 
 
@@ -471,6 +471,7 @@ class LGATrBody(nn.Module):
         local_int=False,
         K=10,
         num_transf_local=2,
+        readout_only=False,
     ):
         super().__init__()
         self.input_dim = input_dim
@@ -559,7 +560,7 @@ class LGATrBody(nn.Module):
             self.net = LGATrSlim(
                 num_blocks=num_transformers,
                 in_v_channels=in_mv_channels,
-                out_v_channels=hidden_mv_channels,
+                out_v_channels=0 if readout_only else hidden_mv_channels,
                 hidden_v_channels=hidden_mv_channels,
                 in_s_channels=in_s_channels,
                 out_s_channels=hidden_s_channels,
@@ -578,7 +579,7 @@ class LGATrBody(nn.Module):
                 out_mv_channels=hidden_mv_channels,
                 hidden_mv_channels=hidden_mv_channels,
                 in_s_channels=in_s_channels,
-                out_s_channels=hidden_s_channels,
+                out_s_channels=0 if readout_only else hidden_s_channels,
                 hidden_s_channels=hidden_s_channels,
                 attention=attention,
                 mlp=mlp,
@@ -618,4 +619,5 @@ class LGATrBody(nn.Module):
             rest_frame=self.rest_frame,
         )
         mv_out, s_out = self.net(mv, scalars=s, **attn_mask_kwargs(mask))
-        return mv_out * mask.unsqueeze(-1), s_out * mask, mask, roles
+        s_out = None if s_out is None else s_out * mask
+        return mv_out * mask.unsqueeze(-1), s_out, mask, roles
