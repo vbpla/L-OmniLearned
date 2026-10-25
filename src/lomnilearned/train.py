@@ -60,10 +60,13 @@ def train_step(
     ema_model=None,
     ema_decay=0.9999,
     clip_grad=1.0,
+    time_iterations=0,
 ):
     model.train()
 
     logs = get_logs(device)
+
+    start = time.time()
 
     for batch_idx in range(iterations_per_epoch):
         batch = next(data_iter)
@@ -109,6 +112,19 @@ def train_step(
                     ema_model.parameters(), model.module.parameters()
                 ):
                     ema_p.mul_(ema_decay).add_(model_p, alpha=1.0 - ema_decay)
+
+        # the first iteration (compilation, loader start-up) is timed apart from the next time_iterations
+        if time_iterations > 0 and batch_idx in (0, time_iterations):
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            if is_master_node():
+                if batch_idx == 0:
+                    print(f"Time taken for the first iteration is {time.time() - start:.1f} sec")
+                else:
+                    print(
+                        f"Time taken for the next {time_iterations} iterations is {time.time() - start:.1f} sec"
+                    )
+            start = time.time()
 
     if dist.is_initialized():
         for key in logs:
@@ -229,6 +245,7 @@ def train_model(
             ema_model=ema_model,
             ema_decay=ema_decay,
             clip_grad=clip_grad,
+            time_iterations=1000 if epoch == int(epoch_init) else 0,
         )
         val_logs = val_step(
             model,
