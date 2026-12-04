@@ -4,9 +4,56 @@ import torch.nn.functional as F
 
 from lgatr import embed_vector, extract_vector, get_spurions
 
+from lomnilearned.coords import EPS2, ensure_angle, get_eta, get_phi, get_pt
+
 # fourmomenta in GeV, as in the tagging-guide L-GATr-slim tagger (units=1);
 # spurions are added after the rescale
 MOMENTUM_SCALE = 1.0
+
+# Kinematic scalars of the tagging-guide L-GATr-slim tagger (get_auxiliary_scalars),
+# standardised as (x - shift) * factor with the hand-set weaver values of ParT's data
+# configs (identical for JetClass, TopLandscape and QuarkGluon; GeV, natural log):
+# log pT, log E, log pT/pT_jet, log E/E_jet, dphi, deta, dR
+AUX_SCALARS_PREPROCESSING = [
+    (1.7, 0.7),
+    (2.0, 0.7),
+    (-4.7, 0.7),
+    (-4.7, 0.7),
+    (0.0, 1.0),
+    (0.0, 1.0),
+    (0.2, 4.0),
+]
+NUM_AUX_SCALARS = len(AUX_SCALARS_PREPROCESSING)
+
+
+def aux_scalars(fourmomenta, mask, eps=EPS2):
+    """Per-particle kinematic scalars from lab-frame 4-momenta (E, px, py, pz) in GeV.
+
+    fourmomenta (B, N, 4), mask (B, N, 1) bool. The jet is the sum of the valid
+    particles. deta has tagging-guide's sign, -(eta - eta_jet). Padded particles
+    get zeros. Returns (B, N, 7).
+    """
+    jet = (fourmomenta * mask).sum(dim=1, keepdim=True)
+    pt, jet_pt = get_pt(fourmomenta), get_pt(jet)
+    energy, jet_energy = fourmomenta[..., 0], jet[..., 0]
+    log_pt = pt.clamp(min=eps).log()
+    log_energy = energy.clamp(min=eps).log()
+    dphi = ensure_angle(get_phi(fourmomenta) - get_phi(jet))
+    deta = -(get_eta(fourmomenta) - get_eta(jet))
+    features = [
+        log_pt,
+        log_energy,
+        log_pt - jet_pt.clamp(min=eps).log(),
+        log_energy - jet_energy.clamp(min=eps).log(),
+        dphi,
+        deta,
+        torch.sqrt((dphi**2 + deta**2).clamp(min=eps)),
+    ]
+    out = torch.stack(
+        [(f - a) * b for f, (a, b) in zip(features, AUX_SCALARS_PREPROCESSING)], dim=-1
+    )
+    # where, not a product: padding would otherwise give log(eps) * 0 or nan * 0
+    return torch.where(mask, out, torch.zeros_like(out))
 
 
 class ScalarGroupDropout(nn.Module):
@@ -202,6 +249,7 @@ def embed_jets(
     slim=False,
     feature_dropout=None,
     rest_frame=False,
+    use_aux_scalars=False,
 ):
     """
     Build the L-GATr input streams from a batch of jets.
@@ -218,13 +266,16 @@ def embed_jets(
     own token. rest_frame boosts the particles, local_vectors and spurions
     together into each jet's rest frame (in float64), as tagging-guide's
     canonicalize="rest"; with an equivariant network this only changes
-    numerical precision.
+    numerical precision. use_aux_scalars prepends the 7 kinematic scalars of
+    aux_scalars, computed from the lab-frame momenta and never feature-dropped.
 
     Returns mv (B, I, 1 + C, 16), s (B, I, S), mask (B, I, 1) bool, and the
     dict of item counts {"tokens", "conditions", "spurions", "particles"}.
     """
     if mask.dim() == fourmomenta.dim() - 1:
         mask = mask.unsqueeze(-1)
+
+    aux = aux_scalars(fourmomenta, mask) if use_aux_scalars else None
 
     boost = None
     if rest_frame:
@@ -247,6 +298,8 @@ def embed_jets(
         groups.append(local_features)
     if feature_dropout is not None:
         groups = feature_dropout(groups)
+    if aux is not None:
+        groups = [aux.to(fourmomenta.dtype)] + groups
 
     s = (
         torch.cat(groups, dim=-1)

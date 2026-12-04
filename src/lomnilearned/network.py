@@ -24,6 +24,7 @@ from lomnilearned.coords import (
 from lomnilearned.diffusion import MPFourier, perturb
 from lomnilearned.embedding import (
     MOMENTUM_SCALE,
+    NUM_AUX_SCALARS,
     ScalarGroupDropout,
     apply_boost,
     embed_jets,
@@ -82,6 +83,7 @@ class LOmniLearned(nn.Module):
         spurion_scale=1.0,
         momentum_scale=MOMENTUM_SCALE,
         rest_frame=False,
+        aux_scalars=True,
         torch_compile=False,
         checkpoint_blocks=False,
         dataset="top",
@@ -134,6 +136,7 @@ class LOmniLearned(nn.Module):
             spurion_scale=spurion_scale,
             momentum_scale=momentum_scale,
             rest_frame=rest_frame,
+            aux_scalars=aux_scalars,
             torch_compile=torch_compile,
             checkpoint_blocks=checkpoint_blocks,
             use_local=use_local,
@@ -462,6 +465,7 @@ class LGATrBody(nn.Module):
         spurion_scale=1.0,
         momentum_scale=MOMENTUM_SCALE,
         rest_frame=False,
+        aux_scalars=True,
         attn_ratio=1,
         head_scale=False,
         block_mlp_ratio=None,
@@ -491,6 +495,7 @@ class LGATrBody(nn.Module):
         self.spurion_scale = spurion_scale
         self.momentum_scale = momentum_scale
         self.rest_frame = rest_frame
+        self.aux_scalars = aux_scalars
         self.num_add = get_num_spurions(
             beam_spurion=self.beam_spurion,
             add_time_spurion=add_time_spurion,
@@ -542,8 +547,11 @@ class LGATrBody(nn.Module):
             )
 
         # Scalar input channels, matching the embed_jets assembly order:
-        # [pid one-hot | add_info | local | cond token block | time token block | token ids]
+        # [aux kinematics | pid one-hot | add_info | local | cond token block |
+        #  time token block | token ids]
         in_s_channels = num_tokens
+        if self.aux_scalars:
+            in_s_channels += NUM_AUX_SCALARS
         if self.pid:
             in_s_channels += pid_dim
         if self.add_info:
@@ -617,6 +625,7 @@ class LGATrBody(nn.Module):
             slim=self.slim,
             feature_dropout=self.feature_dropout,
             rest_frame=self.rest_frame,
+            use_aux_scalars=self.aux_scalars,
         )
         mv_out, s_out = self.net(mv, scalars=s, **attn_mask_kwargs(mask))
         s_out = None if s_out is None else s_out * mask

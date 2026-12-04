@@ -157,6 +157,7 @@ def run(
     stream: bool = False,
     fetch_step: float = 0.01,
     rest_frame: bool = False,
+    aux_scalars: bool = True,
 ):
     local_rank, rank, size = ddp_setup()
 
@@ -180,6 +181,7 @@ def run(
         spurion_scale=spurion_scale,
         momentum_scale=momentum_scale,
         rest_frame=rest_frame,
+        aux_scalars=aux_scalars,
         torch_compile=torch_compile,
         checkpoint_blocks=checkpoint_blocks,
         dataset=dataset,

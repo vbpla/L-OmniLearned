@@ -252,3 +252,42 @@ def test_slim_rejects_xyplane():
     x = make_batch()
     with pytest.raises(ValueError, match="bivector"):
         embed_jets(x, x[..., 0:1] != 0, beam_spurion="xyplane", slim=True)
+
+
+def test_aux_scalars_match_collider_variables():
+    from lomnilearned.embedding import NUM_AUX_SCALARS, aux_scalars
+
+    x = make_batch()
+    mask = x[..., 0:1] != 0
+    aux = aux_scalars(x, mask)
+    assert aux.shape == (*x.shape[:2], NUM_AUX_SCALARS)
+    assert torch.isfinite(aux).all()
+    # padded particles carry zeros
+    assert torch.all(aux[:, -3:] == 0)
+    # log pT and log E undo the standardisation back to the inputs
+    pt = torch.sqrt(x[..., 1] ** 2 + x[..., 2] ** 2)
+    valid = mask[..., 0]
+    torch.testing.assert_close(aux[..., 0][valid] / 0.7 + 1.7, pt.log()[valid])
+    torch.testing.assert_close(aux[..., 1][valid] / 0.7 + 2.0, x[..., 0].log()[valid])
+    # dR from dphi and deta
+    torch.testing.assert_close(
+        aux[..., 6][valid] / 4.0 + 0.2, torch.hypot(aux[..., 4], aux[..., 5])[valid]
+    )
+
+
+def test_aux_scalars_lead_the_scalar_inputs_and_skip_dropout():
+    from lomnilearned.embedding import aux_scalars
+
+    x = make_batch()
+    mask = x[..., 0:1] != 0
+    pid = torch.randint(1, 9, x.shape[:2])
+    drop_all = ScalarGroupDropout(1.0).train()
+    _, s, _, roles = embed_jets(
+        x, mask, pid=pid, num_tokens=1, use_aux_scalars=True, feature_dropout=drop_all
+    )
+    start = roles["tokens"] + roles["spurions"]
+    torch.testing.assert_close(s[:, start:, :7], aux_scalars(x, mask))
+    # the pid group is dropped, the kinematics are not
+    assert torch.all(s[:, start:, 7:16] == 0)
+    # width: 7 (aux) + 9 (pid) + 1 (token id)
+    assert s.shape[-1] == 17

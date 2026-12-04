@@ -66,6 +66,12 @@ def train(
     rest_frame: bool = typer.Option(
         False, help="Boost particles and spurions into each jet rest frame (float64)"
     ),
+    aux_scalars: bool = typer.Option(
+        True,
+        "--aux-scalars/--no-aux-scalars",
+        help="Add tagging-guide's 7 kinematic scalars (log pT, log E, relative to the jet, "
+        "dphi, deta, dR) to the particle inputs; --no-aux-scalars for checkpoints trained without",
+    ),
     # Training options
     batch: int = typer.Option(64, help="Batch size"),
     iterations: int = typer.Option(-1, help="Number of iterations per pass"),
@@ -159,6 +165,7 @@ def train(
         clip_grad=clip_grad,
         use_local=use_local,
         rest_frame=rest_frame,
+        aux_scalars=aux_scalars,
         local_interaction=local_interaction,
         k=k,
         stream=stream,
@@ -217,6 +224,12 @@ def evaluate(
     rest_frame: bool = typer.Option(
         False, help="Boost particles and spurions into each jet rest frame (float64)"
     ),
+    aux_scalars: bool = typer.Option(
+        True,
+        "--aux-scalars/--no-aux-scalars",
+        help="Add tagging-guide's 7 kinematic scalars (log pT, log E, relative to the jet, "
+        "dphi, deta, dR) to the particle inputs; --no-aux-scalars for checkpoints trained without",
+    ),
     # Training options
     batch: int = typer.Option(128, help="Batch size"),
     clip_inputs: bool = typer.Option(
@@ -272,6 +285,7 @@ def evaluate(
         checkpoint_blocks,
         use_local=use_local,
         rest_frame=rest_frame,
+        aux_scalars=aux_scalars,
         local_interaction=local_interaction,
         k=k,
         stream=stream,

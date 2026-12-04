@@ -54,6 +54,9 @@ def boost_collider(x, boost):
 
 
 def make_body(spurion_scale, network="lgatr", **kwargs):
+    # the kinematic aux scalars (log pT, log E, deta, ...) are not boost invariant:
+    # the Lorentz tests check the network with them off
+    kwargs.setdefault("aux_scalars", False)
     torch.manual_seed(0)
     return (
         LGATrBody(
@@ -73,6 +76,9 @@ def make_body(spurion_scale, network="lgatr", **kwargs):
 
 
 def make_classifier(spurion_scale, network="lgatr", **kwargs):
+    # the kinematic aux scalars (log pT, log E, deta, ...) are not boost invariant:
+    # the Lorentz tests check the network with them off
+    kwargs.setdefault("aux_scalars", False)
     torch.manual_seed(0)
     return (
         LOmniLearned(
@@ -163,6 +169,7 @@ def test_generator_scalar_velocities_invariant_under_boosts(network):
             num_tokens=2,
             num_heads=2,
             spurion_scale=0.0,
+            aux_scalars=False,
         )
         .double()
         .eval()
@@ -232,6 +239,17 @@ def test_body_with_local_block_invariant_under_beam_rotations(network):
     # the whole body keeps the rotations about the beam that the block and the
     # spurions both respect
     body = make_body(spurion_scale=1.0, network=network, use_local=True, K=3)
+    p4 = to_p4(make_physical_batch())
+    mask = p4[..., 0:1] != 0
+    s = body(p4, mask)[1]
+    torch.testing.assert_close(body(p4 @ beam_rotation().T, mask)[1], s, atol=1e-6, rtol=1e-6)
+
+
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_body_with_aux_scalars_invariant_under_beam_rotations(network):
+    # the aux scalars are functions of pT, E, eta and phi differences: the body
+    # keeps the rotations about the beam with them on
+    body = make_body(spurion_scale=1.0, network=network, aux_scalars=True)
     p4 = to_p4(make_physical_batch())
     mask = p4[..., 0:1] != 0
     s = body(p4, mask)[1]
