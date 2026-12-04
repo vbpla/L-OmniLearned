@@ -75,9 +75,10 @@ def test_checkpoint_roundtrip_and_finetune_filter(network, tmp_path):
     fresh.load_state_dict(
         {k: torch.zeros_like(v) for k, v in fresh.state_dict().items()}
     )
+    # restore_checkpoint moves the model to the GPU when there is one
     restore_checkpoint(fresh, str(tmp_path), "ckpt.pt", 0)
     for (name, a), b in zip(fresh.state_dict().items(), model.state_dict().values()):
-        torch.testing.assert_close(a, b, msg=name)
+        torch.testing.assert_close(a, b.to(a.device), msg=name)
 
     # fine-tune restore into a classifier with a different task width
     torch.manual_seed(2)
@@ -98,10 +99,11 @@ def test_checkpoint_roundtrip_and_finetune_filter(network, tmp_path):
     # lgatr internals (incl. linear_out.*) were loaded from the checkpoint
     for name, param in finetune.classifier.net.state_dict().items():
         torch.testing.assert_close(
-            param, model.classifier.net.state_dict()[name], msg=name
+            param, model.classifier.net.state_dict()[name].to(param.device), msg=name
         )
     # the task readout was excluded and keeps its fresh initialization
-    torch.testing.assert_close(finetune.classifier.out.weight, before_out)
+    out_weight = finetune.classifier.out.weight
+    torch.testing.assert_close(out_weight, before_out.to(out_weight.device))
 
 
 @pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
@@ -133,10 +135,12 @@ def test_generator_finetune_reinitializes_velocity_projection(network, tmp_path)
 
     for name, param in finetune.generator.state_dict().items():
         if name.startswith("net.linear_out."):
-            torch.testing.assert_close(param, fresh_out[name], msg=name)
+            torch.testing.assert_close(
+                param, fresh_out[name].to(param.device), msg=name
+            )
         else:
             torch.testing.assert_close(
-                param, model.generator.state_dict()[name], msg=name
+                param, model.generator.state_dict()[name].to(param.device), msg=name
             )
 
 
