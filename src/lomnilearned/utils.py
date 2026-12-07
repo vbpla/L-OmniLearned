@@ -315,7 +315,8 @@ def restore_checkpoint(
 
         if lr_scheduler is not None:
             lr_scheduler.load_state_dict(checkpoint["sched"])
-        startEpoch = checkpoint["epoch"] + 1
+        # save_checkpoint stores epoch + 1, i.e. the number of epochs completed
+        startEpoch = checkpoint["epoch"]
         best_loss = checkpoint["loss"]
 
     else:
