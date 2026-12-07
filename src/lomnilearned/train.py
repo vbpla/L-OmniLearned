@@ -312,6 +312,29 @@ def train_model(
         json.dump(losses, open(f"{output_dir}/training_{save_tag}.json", "w"))
 
 
+def wsd_rate(total_steps, pct_start, decay_frac=0.2):
+    """LR multiplier for sched="wsd" (warmup-stable-decay).
+
+    Linear warmup over pct_start of the steps, constant at lr, then a linear
+    decay over the last decay_frac. Starts and ends where OneCycleLR's defaults
+    do (lr / 25 and lr / 25 / 1e4), so the two differ only in the shape.
+    """
+    start, end = 1 / 25, 1 / 25 / 1e4
+    warmup = pct_start * total_steps
+    decay = (1 - decay_frac) * total_steps
+    if not 0 <= warmup <= decay:
+        raise ValueError("wsd needs pct_start <= 1 - decay_frac")
+
+    def rate(step):
+        if step < warmup:
+            return start + (1 - start) * step / warmup
+        if step < decay:
+            return 1.0
+        return 1 - (1 - end) * min(1.0, (step - decay) / (total_steps - decay))
+
+    return rate
+
+
 def run(
     outdir: str = "",
     save_tag: str = "",
@@ -367,6 +390,7 @@ def run(
     fetch_step: float = 0.01,
     rest_frame: bool = False,
     aux_scalars: bool = True,
+    pct_start: float = 0.1,
 ):
     local_rank, rank, size = ddp_setup()
 
@@ -464,9 +488,9 @@ def run(
         raise ValueError(
             f"Optimizer '{optim}' not supported. Choose from adam or lion."
         )
-    if sched not in ["cosine", "onecycle"]:
+    if sched not in ["cosine", "onecycle", "wsd"]:
         raise ValueError(
-            f"Scheduler '{sched}' not supported. Choose from cosine or onecycle."
+            f"Scheduler '{sched}' not supported. Choose from cosine, onecycle or wsd."
         )
 
     if optim == "lion":
@@ -481,7 +505,11 @@ def run(
             optimizer=optimizer,
             total_steps=(train_steps * epoch),
             max_lr=lr,
-            pct_start=0.1,
+            pct_start=pct_start,
+        )
+    elif sched == "wsd":
+        lr_scheduler = torch.optim.lr_scheduler.LambdaLR(
+            optimizer, wsd_rate(train_steps * epoch, pct_start)
         )
     elif sched == "cosine":
         lr_scheduler = get_cosine_schedule_with_warmup(

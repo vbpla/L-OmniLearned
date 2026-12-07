@@ -83,7 +83,10 @@ def train(
     ),
     # Optimizer
     optim: str = typer.Option("lion", help="optimizer to use"),
-    sched: str = typer.Option("cosine", help="lr scheduler to use"),
+    sched: str = typer.Option("cosine", help="lr scheduler to use: cosine, onecycle or wsd"),
+    pct_start: float = typer.Option(
+        0.1, help="onecycle and wsd: fraction of the training spent warming up"
+    ),
     b1: float = typer.Option(0.95, help="Lion b1"),
     b2: float = typer.Option(0.98, help="Lion b2"),
     lr: float = typer.Option(5e-5, help="Learning rate"),
@@ -166,6 +169,7 @@ def train(
         use_local=use_local,
         rest_frame=rest_frame,
         aux_scalars=aux_scalars,
+        pct_start=pct_start,
         local_interaction=local_interaction,
         k=k,
         stream=stream,
