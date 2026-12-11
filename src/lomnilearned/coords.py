@@ -43,14 +43,37 @@ def _validity_mask(x, mask):
     return mask
 
 
-def collider_to_fourmomenta(x, mask):
+# PID code -> particle mass (GeV) for generation, where the true mass is not known.
+# Codes as in the OmniLearned JetClass files: 0/8 charged hadrons (pion mass; K and p
+# are not distinguishable from the code), 1/5 muons, 2/4 electrons, 6 photons,
+# 7 neutral hadrons, 3 padding. Electrons and neutral hadrons are massless in the data.
+PION_MASS, MUON_MASS = 0.13957039, 0.1056583755
+PID_MASS = (PION_MASS, MUON_MASS, 0.0, 0.0, 0.0, MUON_MASS, 0.0, 0.0, PION_MASS)
+
+
+def mass_from_pid(pid):
+    """Per-particle mass (GeV) from integer PID codes, shape of pid."""
+    table = torch.tensor(PID_MASS, dtype=torch.float32, device=pid.device)
+    return table[pid.long().clamp(0, len(PID_MASS) - 1)]
+
+
+def mass_from_fourmomenta(fourmomenta):
+    """Per-particle invariant mass sqrt(max(E^2 - |p|^2, 0)), computed in float64."""
+    p = fourmomenta.double()
+    m2 = p[..., 0] ** 2 - (p[..., 1:] ** 2).sum(-1)
+    return m2.clamp(min=0).sqrt().to(fourmomenta.dtype)
+
+
+def collider_to_fourmomenta(x, mask, mass=None):
     """Lab-frame (E, px, py, pz) from jet-centered batch features (deta, dphi, log pT, log E_lab).
 
-    |eta_lab| = arccosh(E_lab/pT) (exact for massless constituents); the signed jet
-    pseudorapidity is recovered per jet from sum_i (eta_jet + deta_i)^2 = sum_i |eta_lab_i|^2,
-    keeping the root with the smaller residual. phi_jet is unstored, so a uniform random
-    azimuth is drawn per jet (phi is an exact symmetry). x is (batch, n_part, 4); the mask
-    zeros padding in every per-jet sum and in the output.
+    mass (batch, n_part) is each particle's mass (None: massless). |p| = sqrt(E^2 - m^2)
+    gives |eta_lab| = arccosh(|p|/pT); the signed jet pseudorapidity is recovered per jet
+    from sum_i (eta_jet + deta_i)^2 = sum_i |eta_lab_i|^2, keeping the root with the
+    smaller residual. The output is on shell, E = sqrt(m^2 + pT^2 + pz^2), so it is the
+    true four-momentum at a data point and a physical particle at a noisy one. phi_jet is
+    unstored, so a uniform random azimuth is drawn per jet (phi is an exact symmetry).
+    x is (batch, n_part, 4); the mask zeros padding in every per-jet sum and in the output.
     """
     if x.shape[-1] != 4:
         raise ValueError(
@@ -61,9 +84,11 @@ def collider_to_fourmomenta(x, mask):
     deta, dphi, log_pt, log_energy = unpack_last(x)
     pt = torch.exp(log_pt.clamp(max=CUTOFF))
     energy = torch.exp(log_energy.clamp(max=CUTOFF))
+    mass = torch.zeros_like(pt) if mass is None else mass.to(pt.dtype)
 
     m = mask.squeeze(-1).to(pt.dtype)
-    a = torch.acosh(torch.clamp(energy / pt, min=1.0)) * m
+    p_abs = torch.sqrt(torch.clamp(energy * energy - mass * mass, min=0.0))
+    a = torch.acosh(torch.clamp(p_abs / pt, min=1.0)) * m
     N = m.sum(dim=1, keepdim=True).clamp(min=1.0)
     S = (m * deta).sum(dim=1, keepdim=True)
     Q = (m * deta**2).sum(dim=1, keepdim=True)
@@ -79,7 +104,7 @@ def collider_to_fourmomenta(x, mask):
     px = pt * torch.cos(phi)
     py = pt * torch.sin(phi)
     pz = pt * torch.sinh(eta_lab.clamp(min=-CUTOFF, max=CUTOFF))
-    E = torch.sqrt(pt * pt + pz * pz)
+    E = torch.sqrt(mass * mass + pt * pt + pz * pz)
 
     fourmomenta = torch.stack((E, px, py, pz), dim=-1) * mask
     assert torch.isfinite(fourmomenta).all()

@@ -3,7 +3,7 @@ import torch.nn as nn
 import numpy as np
 from torchdiffeq import odeint
 
-from lomnilearned.coords import collider_to_fourmomenta, ensure_angle
+from lomnilearned.coords import collider_to_fourmomenta, ensure_angle, mass_from_pid
 
 
 class MPFourier(nn.Module):
@@ -79,12 +79,12 @@ def perturb(x, time, mask, dataset):
     return z, v, torch.ones_like(x)
 
 
-def network_wrapper(model, z, mask, condition, pid, add_info, y, time):
+def network_wrapper(model, z, mask, condition, pid, add_info, y, time, mass=None):
     # z is in jet-frame collider space; the body consumes lab-frame 4-momenta
-    # and the generator head returns the collider-space velocity
-    # (jacobian + scalar_dims)
+    # (particle masses `mass`, None for massless) and the generator head returns
+    # the collider-space velocity (jacobian + scalar_dims)
     base_model = model.module if hasattr(model, "module") else model
-    fourmomenta = collider_to_fourmomenta(z, mask)
+    fourmomenta = collider_to_fourmomenta(z, mask, mass)
     mv, s, item_mask, roles = base_model.body(
         fourmomenta, mask, condition, pid, add_info, time
     )
@@ -115,10 +115,13 @@ def generate(
 
     # Integrate in collider space, where the trajectories are straight
     x_0 = get_eps(x, mask, dataset)
+    # the true masses are unknown when sampling: take them from the PID code
+    # (pion mass for charged hadrons); massless without PID
+    mass = None if pid is None else mass_from_pid(pid) * mask.squeeze(-1)
 
     def ode_wrapper(t, x_t):
         time = t * torch.ones((nsample,)).to(device)
-        v = network_wrapper(model, x_t, mask, cond, pid, add_info, y, time)
+        v = network_wrapper(model, x_t, mask, cond, pid, add_info, y, time, mass)
         return v
 
     x_t = odeint(

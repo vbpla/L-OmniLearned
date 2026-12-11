@@ -19,6 +19,7 @@ from lomnilearned.layers import (
 from lomnilearned.coords import (
     SCALAR_DIMS,
     collider_to_fourmomenta,
+    mass_from_fourmomenta,
     velocity_fourmomenta_to_collider,
 )
 from lomnilearned.diffusion import MPFourier, perturb
@@ -207,7 +208,7 @@ class LOmniLearned(nn.Module):
         fourmomenta: the true lab-frame (E, px, py, pz) of the same particles in the same
         order, zero-padded. The classifier reads the four-momenta directly. The generator
         builds its noisy points and target velocity in collider space from x, and maps
-        only the noisy points to four-momenta."""
+        only the noisy points to four-momenta, with each particle's true mass."""
         y_pred, z_pred, v, v_weight = None, None, None, None
 
         time = torch.rand(size=(x.shape[0],)).to(x.device)
@@ -215,7 +216,7 @@ class LOmniLearned(nn.Module):
 
         if self.mode in ["generator", "pretrain"]:
             z, v, v_weight = perturb(x, time, mask, self.dataset)
-            z4 = collider_to_fourmomenta(z, mask)
+            z4 = collider_to_fourmomenta(z, mask, mass_from_fourmomenta(fourmomenta))
             mv, s, item_mask, roles = self.body(z4, mask, cond, pid, add_info, time)
             z_pred = self.generator(mv, s, item_mask, roles, y, z4)
 

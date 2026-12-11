@@ -166,3 +166,46 @@ def test_generator_rejects_non_kinematic_input_width():
     with pytest.raises(ValueError, match="4 kinematic features"):
         model(x, torch.zeros(2, dtype=torch.long), fourmomenta=torch.rand(2, 5, 4))
 
+
+def test_generator_maps_noisy_points_with_the_true_masses(monkeypatch):
+    # training: the noisy points become four-momenta with each particle's mass,
+    # taken from the true four-momenta
+    import lomnilearned.network as network
+
+    seen = {}
+    real = network.collider_to_fourmomenta
+
+    def spy(z, mask, mass=None):
+        seen["mass"] = mass
+        return real(z, mask, mass)
+
+    monkeypatch.setattr(network, "collider_to_fourmomenta", spy)
+    model = make_tiny_model()
+    x = make_batch()
+    mask = x[..., 2:3] != 0
+    # float64 four-momenta: in float32, E^2 - |p|^2 is too noisy to compare masses
+    xd = x.double()
+    p4 = collider_to_fourmomenta(xd, mask, torch.full(x.shape[:2], 0.1396, dtype=torch.float64) * mask[..., 0])
+    model(x, torch.zeros(3, dtype=torch.long), cond=torch.rand(3, 3), fourmomenta=p4)
+    torch.testing.assert_close(seen["mass"][mask[..., 0]], torch.full_like(seen["mass"], 0.1396)[mask[..., 0]], atol=1e-5, rtol=0)
+
+
+def test_generate_takes_masses_from_pid(monkeypatch):
+    import lomnilearned.diffusion as diffusion
+
+    seen = []
+    real = diffusion.collider_to_fourmomenta
+    monkeypatch.setattr(
+        diffusion, "collider_to_fourmomenta",
+        lambda z, mask, mass=None: (seen.append(mass), real(z, mask, mass))[1],
+    )
+    model = make_tiny_model()
+    cond = torch.rand(2, 3)
+    cond[:, -1] = 0.03  # 3 valid particles out of 4
+    pid = torch.tensor([[0, 1, 6, 3], [8, 5, 7, 3]])
+    with torch.no_grad():
+        generate(model, torch.zeros(2, dtype=torch.long), (2, 4, 4), cond=cond, nsteps=2, device="cpu")
+        assert seen[-1] is None  # no PID: massless
+        generate(model, torch.zeros(2, dtype=torch.long), (2, 4, 4), cond=cond, pid=pid, nsteps=2, device="cpu")
+    pion, muon = 0.13957039, 0.1056583755
+    torch.testing.assert_close(seen[-1], torch.tensor([[pion, muon, 0, 0], [pion, muon, 0, 0]]))

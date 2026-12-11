@@ -7,12 +7,14 @@ from lomnilearned.coords import (
     get_eta,
     get_phi,
     get_pt,
+    mass_from_fourmomenta,
+    mass_from_pid,
     velocity_fourmomenta_to_collider,
 )
 
 
-def make_lab_momenta(batch=3, npart=17, seed=0):
-    """Massless lab-frame momenta clustered around a jet axis, last 5 slots padded."""
+def make_lab_momenta(batch=3, npart=17, seed=0, mass=0.0):
+    """Lab-frame momenta of the given mass clustered around a jet axis, last 5 slots padded."""
     gen = torch.Generator().manual_seed(seed)
     pt = 1.5 + 50 * torch.rand(batch, npart, generator=gen)
     eta = 1.2 * torch.randn(batch, 1, generator=gen) + 0.3 * torch.randn(
@@ -22,7 +24,8 @@ def make_lab_momenta(batch=3, npart=17, seed=0):
         batch, npart, generator=gen
     )
     px, py, pz = pt * torch.cos(phi), pt * torch.sin(phi), pt * torch.sinh(eta)
-    p4 = torch.stack([torch.sqrt(pt**2 + pz**2), px, py, pz], dim=-1)
+    m = torch.as_tensor(mass, dtype=pt.dtype).expand_as(pt)
+    p4 = torch.stack([torch.sqrt(m**2 + pt**2 + pz**2), px, py, pz], dim=-1)
     p4[:, -5:, :] = 0.0
     return p4, p4[..., 0:1] != 0
 
@@ -221,3 +224,43 @@ def test_inverse_mask_controls_validity():
     out = fourmomenta_to_collider(p4, mask)
     assert torch.all(out[:, 1:, :] == 0)
     torch.testing.assert_close(fourmomenta_to_collider(p4, mask.unsqueeze(-1)), out)
+
+
+def test_round_trip_fourmomenta_with_masses():
+    # with each particle's mass the map back to four-momenta is exact up to the
+    # redrawn azimuth: pions, kaons, protons, muons and massless particles mixed
+    torch.set_default_dtype(torch.float64)
+    try:
+        masses = torch.tensor([0.0, 0.1396, 0.4937, 0.9383, 0.1057]).repeat(4)[:17]
+        p4, mask = make_lab_momenta(mass=masses.expand(3, 17))
+        mass = mass_from_fourmomenta(p4)
+        # E^2 - |p|^2 cancels: float64 leaves ~1e-6 GeV on massless particles
+        torch.testing.assert_close(mass[mask[..., 0]], masses.expand(3, 17)[mask[..., 0]], atol=1e-5, rtol=0)
+        p4_rec = collider_to_fourmomenta(fourmomenta_to_collider(p4, mask), mask, mass)
+        for rec, ref in ((p4_rec[..., 0], p4[..., 0]), (p4_rec[..., 3], p4[..., 3]),
+                         (p4_rec[..., 1:3].norm(dim=-1), p4[..., 1:3].norm(dim=-1))):
+            torch.testing.assert_close(rec, ref, atol=1e-9, rtol=1e-9)
+        # the massless map instead loses the mass
+        p4_massless = collider_to_fourmomenta(fourmomenta_to_collider(p4, mask), mask)
+        assert (p4_massless[..., 3] - p4[..., 3]).abs().max() > 1e-4
+    finally:
+        torch.set_default_dtype(torch.float32)
+
+
+def test_noisy_points_are_on_shell():
+    # any (deta, dphi, log pT, log E), even with E below the mass, maps to p^2 = m^2
+    x, mask = make_kinematics()
+    x = (x + 0.5 * torch.randn_like(x) * mask).double()
+    mass = torch.full(x.shape[:2], 0.4937, dtype=torch.float64) * mask[..., 0]
+    p4 = collider_to_fourmomenta(x, mask, mass)
+    m2 = p4[..., 0] ** 2 - (p4[..., 1:] ** 2).sum(-1)
+    torch.testing.assert_close(m2[mask[..., 0]].sqrt(), mass[mask[..., 0]], atol=1e-5, rtol=0)
+    assert (p4[..., 0] > 0)[mask[..., 0]].all()
+
+
+def test_mass_from_pid():
+    # OmniLearned JetClass codes: 0/8 charged hadrons, 1/5 muons, 2/4 electrons,
+    # 3 padding, 6 photons, 7 neutral hadrons
+    pid = torch.tensor([[0, 8, 1, 5, 2, 4, 3, 6, 7]])
+    expected = torch.tensor([[0.13957039, 0.13957039, 0.1056583755, 0.1056583755, 0, 0, 0, 0, 0]])
+    torch.testing.assert_close(mass_from_pid(pid), expected)
