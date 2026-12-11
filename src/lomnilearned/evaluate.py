@@ -84,7 +84,7 @@ def test_step(
         npart = X.shape[1]
         model_kwargs = {
             key: (batch[key].to(device) if batch[key] is not None else None)
-            for key in ["cond", "pid", "add_info"]
+            for key in ["cond", "pid", "add_info", "fourmomenta"]
             if key in batch
         }
 
@@ -97,8 +97,9 @@ def test_step(
                 assert "cond" in model_kwargs, (
                     "ERROR, conditioning variables not passed to model"
                 )
+                gen_kwargs = {k: v for k, v in model_kwargs.items() if k != "fourmomenta"}
                 preds.append(
-                    generate(model, y, X.shape, dataset=dataset, device=device, **model_kwargs)
+                    generate(model, y, X.shape, dataset=dataset, device=device, **gen_kwargs)
                 )
         labels.append(y)
 

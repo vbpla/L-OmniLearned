@@ -76,7 +76,7 @@ def train_step(
         X, y = batch["X"].to(device, dtype=torch.float), batch["y"].to(device)
         model_kwargs = {
             key: (batch[key].to(device) if batch[key] is not None else None)
-            for key in ["cond", "pid", "add_info"]
+            for key in ["cond", "pid", "add_info", "fourmomenta"]
             if key in batch
         }
 
@@ -162,7 +162,7 @@ def val_step(
         X, y = batch["X"].to(device, dtype=torch.float), batch["y"].to(device)
         model_kwargs = {
             key: (batch[key].to(device) if batch[key] is not None else None)
-            for key in ["cond", "pid", "add_info"]
+            for key in ["cond", "pid", "add_info", "fourmomenta"]
             if key in batch
         }
 

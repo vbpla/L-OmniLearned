@@ -202,7 +202,12 @@ class LOmniLearned(nn.Module):
             self.classifier.fc.apply(_init_weights)
             self.classifier.out.apply(_init_weights)
 
-    def forward(self, x, y, cond=None, pid=None, add_info=None):
+    def forward(self, x, y, fourmomenta, cond=None, pid=None, add_info=None):
+        """x: the exact jet-centered collider features (deta, dphi, log pT, log E);
+        fourmomenta: the true lab-frame (E, px, py, pz) of the same particles in the same
+        order, zero-padded. The classifier reads the four-momenta directly. The generator
+        builds its noisy points and target velocity in collider space from x, and maps
+        only the noisy points to four-momenta."""
         y_pred, z_pred, v, v_weight = None, None, None, None
 
         time = torch.rand(size=(x.shape[0],)).to(x.device)
@@ -215,9 +220,10 @@ class LOmniLearned(nn.Module):
             z_pred = self.generator(mv, s, item_mask, roles, y, z4)
 
         if self.mode in ["classifier", "pretrain"]:
+            fmask = fourmomenta[:, :, 0:1] > 0
             mv, s, item_mask, roles = self.body(
-                collider_to_fourmomenta(x, mask),
-                mask,
+                fourmomenta.to(x.dtype) * fmask,
+                fmask,
                 cond,
                 pid,
                 add_info,

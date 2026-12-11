@@ -8,6 +8,7 @@ from lomnilearned.diffusion import (
     get_eps,
     perturb,
 )
+from lomnilearned.coords import collider_to_fourmomenta
 from lomnilearned.network import LOmniLearned
 
 
@@ -121,7 +122,7 @@ def test_forward_runs_and_backprops(network):
     x = make_batch()
     y = torch.randint(0, 2, (x.shape[0],))
     cond = torch.rand(x.shape[0], 3)
-    outputs = model(x, y, cond=cond)
+    outputs = model(x, y, cond=cond, fourmomenta=collider_to_fourmomenta(x, x[..., 2:3] != 0))
     assert outputs["z_pred"].shape == x.shape
     assert torch.isfinite(outputs["z_pred"]).all()
     assert torch.isfinite(outputs["v"]).all()
@@ -163,4 +164,5 @@ def test_generator_rejects_non_kinematic_input_width():
     )
     x = torch.rand(2, 5, 7)
     with pytest.raises(ValueError, match="4 kinematic features"):
-        model(x, torch.zeros(2, dtype=torch.long))
+        model(x, torch.zeros(2, dtype=torch.long), fourmomenta=torch.rand(2, 5, 4))
+

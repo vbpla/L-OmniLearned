@@ -23,10 +23,12 @@ def collate_point_cloud(batch, max_part=5000):
             - "cond" (optional, Tensor): Conditional info
             - "pid" (optional, Tensor): Particle IDs
             - "add_info" (optional, Tensor): Extra features
+            - "fourmomenta" (Tensor): True (E, px, py, pz), shape (N, 4)
 
     Returns:
         Dict[str, torch.Tensor]: Dictionary containing collated tensors:
             - "X": (B, M, F) Truncated point clouds
+            - "fourmomenta": (B, M, 4)
             - "y": (B, num_classes)
             - "cond", "pid", "add_info" (optional, shape (B, M, ...))
     """
@@ -44,7 +46,12 @@ def collate_point_cloud(batch, max_part=5000):
 
     # Truncate point clouds
     truncated_X = point_clouds[:, :max_particles, :].contiguous()  # (B, M, F)
-    result = {"X": truncated_X, "y": labels}
+    fourmomenta = torch.stack([item["fourmomenta"] for item in batch])
+    result = {
+        "X": truncated_X,
+        "fourmomenta": fourmomenta[:, :max_particles].contiguous(),
+        "y": labels,
+    }
 
     # Handle optional fields in a loop to reduce code duplication
     optional_fields = ["cond", "pid", "add_info"]
@@ -162,6 +169,7 @@ class HEPDataset(Dataset):
         sample = {}
 
         sample["X"] = torch.tensor(f["data"][sample_idx], dtype=torch.float32)
+        sample["fourmomenta"] = torch.tensor(f["fourmomenta"][sample_idx], dtype=torch.float32)
         if self.clip_inputs:
             # Enforce particles to be inside R=0.8 and pT > 0.5 MeV
             mask_part = (torch.hypot(sample["X"][:, 0], sample["X"][:, 1]) < 0.8) & (
@@ -171,6 +179,7 @@ class HEPDataset(Dataset):
                 sample["X"][:, 3], a_min=sample["X"][:, 2], a_max=None
             )
             sample["X"] = sample["X"] * mask_part.unsqueeze(-1).float()
+            sample["fourmomenta"] = sample["fourmomenta"] * mask_part.unsqueeze(-1).float()
 
         label = f["pid"][sample_idx]
 
@@ -277,7 +286,9 @@ class StreamingHEPDataset(IterableDataset):
         return self._file_cache[file_idx]
 
     def _load_next(self, load_range, rng):
-        table = {k: [] for k in ["data", "pid"] + (["global"] if self.use_cond else [])}
+        table = {
+            k: [] for k in ["data", "fourmomenta", "pid"] + (["global"] if self.use_cond else [])
+        }
         for file_idx, (start, stop) in enumerate(zip(*self._jet_range(load_range))):
             if start < stop:
                 f = self._get_file(file_idx)
@@ -293,6 +304,7 @@ class StreamingHEPDataset(IterableDataset):
         sample = {"cond": None, "pid": None, "add_info": None}
 
         sample["X"] = torch.tensor(table["data"], dtype=torch.float32)
+        sample["fourmomenta"] = torch.tensor(table["fourmomenta"], dtype=torch.float32)
         if self.clip_inputs:
             # Enforce particles to be inside R=0.8 and pT > 0.5 MeV
             mask_part = (torch.hypot(sample["X"][..., 0], sample["X"][..., 1]) < 0.8) & (
@@ -300,6 +312,7 @@ class StreamingHEPDataset(IterableDataset):
             )
             sample["X"][..., 3] = torch.clamp(sample["X"][..., 3], min=sample["X"][..., 2])
             sample["X"] = sample["X"] * mask_part.unsqueeze(-1).float()
+            sample["fourmomenta"] = sample["fourmomenta"] * mask_part.unsqueeze(-1).float()
 
         sample["y"] = torch.tensor(table["pid"] - self.label_shift, dtype=torch.int64)
         if self.use_cond:

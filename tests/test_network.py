@@ -98,9 +98,40 @@ def test_classifier_forward(network):
     ).eval()
     x = make_batch()
     y = torch.randint(0, 5, (x.shape[0],))
-    outputs = model(x, y)
+    outputs = model(x, y, fourmomenta=to_p4(x))
     assert outputs["y_pred"].shape == (3, 5)
     assert torch.isfinite(outputs["y_pred"]).all()
+
+
+@pytest.mark.parametrize("mode", ["classifier", "pretrain", "generator"])
+def test_forward_requires_true_fourmomenta(mode):
+    model = LOmniLearned(
+        input_dim=4, mode=mode, num_classes=2, hidden_s_channels=16,
+        num_transformers=1, num_transformers_head=1, num_tokens=2, num_heads=2,
+    ).eval()
+    x = make_batch()
+    with pytest.raises(TypeError, match="fourmomenta"):
+        model(x, torch.randint(0, 2, (3,)))
+
+
+@pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
+def test_classifier_reads_only_the_fourmomenta(network):
+    # the classifier must not rebuild momenta from the collider features: changing
+    # them (same padding) leaves the logits fixed, changing the four-momenta does not
+    torch.manual_seed(0)
+    model = LOmniLearned(
+        input_dim=4, network=network, mode="classifier", num_classes=3,
+        hidden_s_channels=16, num_transformers=1, num_transformers_head=1,
+        num_tokens=2, num_heads=2,
+    ).eval()
+    x = make_batch()
+    y = torch.randint(0, 3, (x.shape[0],))
+    p4 = to_p4(x)
+    x_other = make_batch(seed=5)
+    logits = model(x, y, fourmomenta=p4)["y_pred"]
+    torch.testing.assert_close(model(x_other, y, fourmomenta=p4)["y_pred"], logits)
+    p4_other = to_p4(x_other)
+    assert (model(x, y, fourmomenta=p4_other)["y_pred"] - logits).abs().max() > 1e-4
 
 
 @pytest.mark.parametrize("network", ["lgatr", "lgatr_slim"])
@@ -119,15 +150,14 @@ def test_classifier_logits_unchanged_by_extra_padding(network):
     ).eval()
     x = make_batch()
     y = torch.randint(0, 3, (x.shape[0],))
+    p4 = to_p4(x)
     x_padded = torch.cat([x, torch.zeros(x.shape[0], 5, 4)], dim=1)
+    p4_padded = torch.cat([p4, torch.zeros(x.shape[0], 5, 4)], dim=1)
 
     # padded K/V items are excluded by the cross-attention mask, so appending
-    # empty particle slots must not move the logits at all; pin the seed so the
-    # random per-jet azimuth matches between the two calls
-    torch.manual_seed(1)
-    logits = model(x, y)["y_pred"]
-    torch.manual_seed(1)
-    logits_padded = model(x_padded, y)["y_pred"]
+    # empty particle slots must not move the logits at all
+    logits = model(x, y, fourmomenta=p4)["y_pred"]
+    logits_padded = model(x_padded, y, fourmomenta=p4_padded)["y_pred"]
     torch.testing.assert_close(logits, logits_padded, atol=1e-6, rtol=1e-6)
 
 
@@ -150,7 +180,7 @@ def test_pretrain_mode_runs_both_heads(network):
     x = make_batch()
     y = torch.randint(0, 4, (x.shape[0],))
     cond = torch.rand(x.shape[0], 3)
-    outputs = model(x, y, cond=cond)
+    outputs = model(x, y, cond=cond, fourmomenta=to_p4(x))
     assert outputs["y_pred"].shape == (3, 4)
     assert outputs["z_pred"].shape == x.shape
     assert torch.isfinite(outputs["y_pred"]).all()
@@ -183,7 +213,8 @@ def test_rest_frame_boost_leaves_both_heads_unchanged(network, float64):
         torch.manual_seed(1)
         y = torch.randint(0, 4, (x.shape[0],))
         cond = torch.rand(x.shape[0], 3)
-        outputs.append(model(x, y, cond=cond))
+        p4 = to_p4(x)
+        outputs.append(model(x, y, cond=cond, fourmomenta=p4))
     for key in ["y_pred", "z_pred"]:
         torch.testing.assert_close(outputs[0][key], outputs[1][key])
 
@@ -204,18 +235,16 @@ def test_classifier_logits_invariant_under_rotations(network):
     ).eval()
     x = make_batch()
     y = torch.randint(0, 2, (x.shape[0],))
-    valid = x[..., 2] != 0
+    p4 = to_p4(x)
 
-    x_rot = x.clone()
-    phi = x_rot[..., 1] + 0.777
-    x_rot[..., 1] = torch.where(
-        valid, (phi + torch.pi) % (2 * torch.pi) - torch.pi, x_rot[..., 1]
-    )
+    # rotate every particle's (px, py) about the beam axis
+    c, s = torch.cos(torch.tensor(0.777)), torch.sin(torch.tensor(0.777))
+    p4_rot = p4.clone()
+    p4_rot[..., 1] = c * p4[..., 1] - s * p4[..., 2]
+    p4_rot[..., 2] = s * p4[..., 1] + c * p4[..., 2]
 
-    torch.manual_seed(1)
-    logits = model(x, y)["y_pred"]
-    torch.manual_seed(1)
-    logits_rot = model(x_rot, y)["y_pred"]
+    logits = model(x, y, fourmomenta=p4)["y_pred"]
+    logits_rot = model(x, y, fourmomenta=p4_rot)["y_pred"]
     torch.testing.assert_close(logits, logits_rot, atol=1e-4, rtol=1e-4)
 
 def test_spurion_geometry_threads_through_the_body():
@@ -280,7 +309,7 @@ def test_slim_rejects_head_scale_and_trains_with_ratios():
         make_slim_pretrain(head_scale=True)
     model = make_slim_pretrain(attn_ratio=2, block_mlp_ratio=4)
     x = make_batch()
-    out = model(x, torch.randint(0, 2, (3,)))
+    out = model(x, torch.randint(0, 2, (3,)), fourmomenta=to_p4(x))
     (out["y_pred"].sum() + (out["z_pred"] - out["v"]).pow(2).mean()).backward()
     assert all(p.grad is not None for p in model.parameters() if p.requires_grad)
 
@@ -379,7 +408,7 @@ def test_local_block_trains_end_to_end(mode):
         use_local=True, local_int=True, K=4,
     )
     x = make_batch()
-    out = model(x, torch.randint(0, 2, (3,)))
+    out = model(x, torch.randint(0, 2, (3,)), fourmomenta=to_p4(x))
     loss = out["y_pred"].sum() if mode == "classifier" else (out["z_pred"] - out["v"]).pow(2).mean()
     loss.backward()
     assert all(p.grad is not None for p in model.body.local_physics.parameters())

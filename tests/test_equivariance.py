@@ -127,11 +127,12 @@ def test_body_vector_outputs_covariant_under_boosts(network):
 def test_classifier_logits_invariant_under_boosts(network):
     model = make_classifier(spurion_scale=0.0, network=network)
     x = make_physical_batch()
+    p4 = to_p4(x)
     y = torch.randint(0, 3, (x.shape[0],))
     boost = lorentz_boost()
     torch.testing.assert_close(
-        model(boost_collider(x, boost), y)["y_pred"],
-        model(x, y)["y_pred"],
+        model(x, y, fourmomenta=p4 @ boost.T)["y_pred"],
+        model(x, y, fourmomenta=p4)["y_pred"],
         atol=1e-8,
         rtol=1e-8,
     )
@@ -143,9 +144,13 @@ def test_spurions_break_boost_invariance(network):
     # symmetry-breaking spurions at full scale, boosts must move the logits
     model = make_classifier(spurion_scale=1.0, network=network)
     x = make_physical_batch()
+    p4 = to_p4(x)
     y = torch.randint(0, 3, (x.shape[0],))
     boost = lorentz_boost(rapidity=1.0)
-    diff = model(boost_collider(x, boost), y)["y_pred"] - model(x, y)["y_pred"]
+    diff = (
+        model(x, y, fourmomenta=p4 @ boost.T)["y_pred"]
+        - model(x, y, fourmomenta=p4)["y_pred"]
+    )
     # an untrained net couples only weakly to the spurion channels, so the
     # break signal is small — but still orders of magnitude above the ~1e-9
     # numerical noise the invariance tests run at

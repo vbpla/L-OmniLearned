@@ -13,8 +13,9 @@ from lomnilearned.dataloader import (
 NUM_PARTICLES, NUM_FEATURES = 12, 9
 
 
-def write_files(directory, sizes, label_offset=2, seed=0):
-    # jet j of the whole set carries its id in feature 1 of its first particle
+def write_files(directory, sizes, label_offset=2, seed=0, fourmomenta=True):
+    # jet j of the whole set carries its id in feature 1 of its first particle;
+    # 'fourmomenta' carries it in E of its first particle
     rng = np.random.default_rng(seed)
     paths, jet_id = [], 0
     for i, n in enumerate(sizes):
@@ -29,6 +30,12 @@ def write_files(directory, sizes, label_offset=2, seed=0):
             f.create_dataset("data", data=data)
             f.create_dataset("pid", data=np.full(n, label_offset + i % 3))
             f.create_dataset("global", data=rng.normal(size=(n, 3)).astype(np.float32))
+            if fourmomenta:
+                p4 = rng.normal(size=(n, NUM_PARTICLES, 4)).astype(np.float32)
+                p4[:, :, 0] = np.abs(p4[:, :, 0]) + 1
+                p4[:, 0, 0] = data[:, 0, 1] + 1000
+                p4[:, -3:, :] = 0
+                f.create_dataset("fourmomenta", data=p4)
         paths.append(str(path))
     return paths, jet_id
 
@@ -54,14 +61,18 @@ def test_stream_matches_jet_by_jet_loader(tmp_path, clip_inputs):
         label_shift=2, clip_inputs=clip_inputs,
     )
     indices = [(f, i) for f, n in enumerate([23, 17, 30]) for i in range(n)]
-    reference = collate_point_cloud([HEPDataset(paths, indices, **options)[i] for i in range(total)])
-    stream = StreamingHEPDataset(paths, batch=8, shuffle=False, fetch_step=0.2, min_read=1, **options)
+    reference = collate_point_cloud(
+        [HEPDataset(paths, indices, **options)[i] for i in range(total)]
+    )
+    stream = StreamingHEPDataset(
+        paths, batch=8, shuffle=False, fetch_step=0.2, min_read=1, **options
+    )
     batches = list(iter(stream))
     assert len(batches) == len(stream) == -(-total // 8)
     # files are interleaved, so match jets by their (unique) conditions
     order = torch.argsort(torch.cat([b["cond"][:, 0] for b in batches]))
     ref_order = torch.argsort(reference["cond"][:, 0])
-    for key in ["X", "y", "cond", "pid", "add_info"]:
+    for key in ["X", "y", "cond", "pid", "add_info", "fourmomenta"]:
         got = torch.cat([b[key] for b in batches])[order]
         assert got.dtype == reference[key].dtype and got.shape == reference[key].shape
         assert torch.equal(got, reference[key][ref_order]), key
@@ -119,3 +130,37 @@ def test_load_data_stream_with_workers(tmp_path):
     assert sorted(i for b in batches for i in jet_ids(b)) == list(range(total))
     assert set(torch.cat([b["y"] for b in batches]).tolist()) <= {0, 1, 2}
     assert not (split / "file_index.npy").exists()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("mode", ["classifier", "pretrain", "generator"])
+def test_fourmomenta_always_loaded_with_their_jets(tmp_path, stream, mode):
+    split = tmp_path / "jetclass" / "train"
+    split.mkdir(parents=True)
+    _, total = write_files(split, [50, 35])
+    loader = load_data(
+        "jetclass", str(tmp_path), batch=16, dataset_type="train", num_workers=0,
+        stream=stream, fetch_step=0.2, mode=mode,
+    )
+    batches = list(loader)
+    for b in batches:
+        assert b["fourmomenta"].shape == b["X"].shape[:2] + (4,)
+        # shuffled, but each jet keeps its own four-momenta and padding
+        assert torch.equal(b["fourmomenta"][:, 0, 0] - 1000, b["X"][:, 0, 1])
+        assert torch.equal(b["fourmomenta"][..., 0] > 0, b["X"][..., 2] != 0)
+    seen = sorted(i for b in batches for i in jet_ids(b))
+    assert seen == list(range(total))
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("mode", ["classifier", "generator"])
+def test_files_without_fourmomenta_are_rejected(tmp_path, stream, mode):
+    split = tmp_path / "jetclass" / "train"
+    split.mkdir(parents=True)
+    write_files(split, [20], fourmomenta=False)
+    with pytest.raises(KeyError, match="fourmomenta"):
+        loader = load_data(
+            "jetclass", str(tmp_path), batch=8, dataset_type="train", num_workers=0,
+            stream=stream, mode=mode,
+        )
+        next(iter(loader))
